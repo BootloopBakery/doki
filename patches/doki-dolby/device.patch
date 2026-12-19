@@ -1,0 +1,145 @@
+--- a/device.mk
++++ b/device.mk
+@@ -64,6 +64,24 @@
+ 
+ PRODUCT_VIRTUAL_AB_COMPRESSION_METHOD := lz4
+ 
++# Dolby DAX for the HIDL 7 audio HAL. Only the software effect and DMS
++# are used here. The full upstream product also selects Xiaomi media HALs.
++PRODUCT_SOONG_NAMESPACES += hardware/dolby
++PRODUCT_PACKAGES += \
++    LunarisDolby \
++    libdapparamstorage \
++    libdlbdsservice \
++    libdlbpreg \
++    libspatializerparamstorage \
++    libswdap \
++    vendor.dolby.hardware.dms@2.0 \
++    vendor.dolby.hardware.dms@2.0-impl \
++    vendor.dolby.hardware.dms@2.0-service
++
++PRODUCT_COPY_FILES += \
++    hardware/dolby/configs/dax-default.xml:$(TARGET_COPY_OUT_VENDOR)/etc/dolby/dax-default.xml \
++    hardware/dolby/proprietary/vendor/etc/init/vendor.dolby.hardware.dms@2.0-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.dolby.hardware.dms@2.0-service.rc
++
+ # Audio
+ $(call soong_config_set,android_hardware_audio,run_64bit,true)
+ $(call soong_config_set_bool,android_hardware_audio,skip_speaker_layout_channel_mask_field,true)
+diff --git a/configs/audio/audio_effects.xml b/configs/audio/audio_effects.xml
+index 272ad86..421a46c 100644
+--- a/configs/audio/audio_effects.xml
++++ b/configs/audio/audio_effects.xml
+@@ -15,6 +15,7 @@
+          <library name="pre_processing" path="libaudiopreprocessing.so"/>
+     -->
+     <libraries>
++        <library name="swdap" path="libswdap.so"/>
+         <library name="bundle" path="libbundlewrapper.so"/>
+         <library name="reverb" path="libreverbwrapper.so"/>
+         <library name="visualizer" path="libvisualizer.so"/>
+@@ -47,6 +48,7 @@
+     -->
+ 
+     <effects>
++        <effect name="dap" library="swdap" uuid="9d4921da-8225-4f29-aefa-39537a04bcaa"/>
+         <effect name="bassboost" library="bundle" uuid="8631f300-72e2-11df-b57e-0002a5d5c51b"/>
+         <effect name="virtualizer" library="bundle" uuid="1d4033c0-8557-11df-9f2d-0002a5d5c51b"/>
+         <effect name="equalizer" library="bundle" uuid="ce772f20-847d-11df-bb17-0002a5d5c51b"/>
+diff --git a/configs/vintf/device_framework_compatibility_matrix.xml b/configs/vintf/device_framework_compatibility_matrix.xml
+index f16b592..73ae66f 100644
+--- a/configs/vintf/device_framework_compatibility_matrix.xml
++++ b/configs/vintf/device_framework_compatibility_matrix.xml
+@@ -24,4 +24,12 @@
+             <instance>default</instance>
+         </interface>
+     </hal>
++    <hal format="hidl" optional="true">
++        <name>vendor.dolby.hardware.dms</name>
++        <version>2.0</version>
++        <interface>
++            <name>IDms</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
+ </compatibility-matrix>
+diff --git a/configs/vintf/manifest.xml b/configs/vintf/manifest.xml
+index f4db230..3d00d22 100644
+--- a/configs/vintf/manifest.xml
++++ b/configs/vintf/manifest.xml
+@@ -135,4 +135,9 @@
+         <transport>hwbinder</transport>
+         <fqname>@1.0::IVideoTelephony/default</fqname>
+     </hal>
++    <hal format="hidl">
++        <name>vendor.dolby.hardware.dms</name>
++        <transport>hwbinder</transport>
++        <fqname>@2.0::IDms/default</fqname>
++    </hal>
+ </manifest>
+diff --git a/sepolicy/vendor/file_contexts b/sepolicy/vendor/file_contexts
+index ad3bcce..bb04fe7 100644
+--- a/sepolicy/vendor/file_contexts
++++ b/sepolicy/vendor/file_contexts
+@@ -38,3 +38,7 @@
+ /(vendor|system/vendor)/lib(64)?/(mt6789/)?arm\.graphics-V5-ndk\.so                             u:object_r:same_process_hal_file:s0
+ /(vendor|system/vendor)/lib(64)?/vendor\.mediatek\.hardware\.graphics-V1-ndk\.so                u:object_r:same_process_hal_file:s0
+ /(vendor|system/vendor)/lib(64)?/libmml\.so                                                     u:object_r:same_process_hal_file:s0
++
++# Dolby DMS
++/(vendor|system/vendor)/bin/hw/vendor\.dolby\.hardware\.dms@2\.0-service   u:object_r:hal_dms_default_exec:s0
++/data/vendor/dolby(/.*)?                                                u:object_r:vendor_dolby_data_file:s0
+diff --git a/sepolicy/vendor/hwservice_contexts b/sepolicy/vendor/hwservice_contexts
+index e475cb7..2851379 100644
+--- a/sepolicy/vendor/hwservice_contexts
++++ b/sepolicy/vendor/hwservice_contexts
+@@ -4,3 +4,4 @@ vendor.oplus.hardware.biometrics.fingerprint::IBiometricsFingerprint
+ # NXP NFC
+ vendor.nxp.nxpnfc::INxpNfc                                                          u:object_r:nxpnfc_hwservice:s0
+ vendor.nxp.nxpnfclegacy::INxpNfcLegacy                                              u:object_r:nxpnfc_hwservice:s0
++vendor.dolby.hardware.dms::IDms     u:object_r:hal_dms_hwservice:s0
+diff --git a/sepolicy/vendor/property.te b/sepolicy/vendor/property.te
+index fb71c60..361296c 100644
+--- a/sepolicy/vendor/property.te
++++ b/sepolicy/vendor/property.te
+@@ -1,5 +1,6 @@
+ # Audio
+ vendor_public_prop(vendor_audioserver_prop);
++vendor_internal_prop(vendor_dolby_scenario_prop)
+ 
+ # NFC
+ vendor_internal_prop(vendor_nfc_prop);
+diff --git a/sepolicy/vendor/property_contexts b/sepolicy/vendor/property_contexts
+index 8dada83..754bd04 100644
+--- a/sepolicy/vendor/property_contexts
++++ b/sepolicy/vendor/property_contexts
+@@ -1,4 +1,5 @@
+ # Audio
++persist.vendor.audio.scenario               u:object_r:vendor_dolby_scenario_prop:s0 exact int
+ vendor.audiomediatek.                       u:object_r:vendor_audioserver_prop:s0
+ audio.tuning.def_path                       u:object_r:vendor_mtk_audio_prop:s0
+ ro.oplus.audio.                             u:object_r:vendor_mtk_audio_prop:s0
+diff --git a/sepolicy/vendor/hal_dms_default.te b/sepolicy/vendor/hal_dms_default.te
+new file mode 100644
+index 0000000..805f8b7
+--- /dev/null
++++ b/sepolicy/vendor/hal_dms_default.te
+@@ -0,0 +1,19 @@
++# HIDL Dolby management service, accessed by the effect in the audio HAL.
++type hal_dms_default, domain;
++type hal_dms_default_exec, exec_type, vendor_file_type, file_type;
++type hal_dms_hwservice, hwservice_manager_type;
++type vendor_dolby_data_file, file_type, data_file_type;
++
++init_daemon_domain(hal_dms_default)
++hwbinder_use(hal_dms_default)
++# HIDL checks hwservicemanager readiness before registering IDms.
++get_prop(hal_dms_default, hwservicemanager_prop)
++set_prop(hal_dms_default, vendor_dolby_scenario_prop)
++add_hwservice(hal_dms_default, hal_dms_hwservice)
++allow hal_audio_default hal_dms_hwservice:hwservice_manager find;
++binder_call(hal_audio_default, hal_dms_default)
++binder_call(hal_dms_default, hal_audio_default)
++
++allow hal_dms_default vendor_data_file:dir search;
++allow hal_dms_default vendor_dolby_data_file:dir create_dir_perms;
++allow hal_dms_default vendor_dolby_data_file:file create_file_perms;

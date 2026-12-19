@@ -1,0 +1,638 @@
+diff --git a/app/Android.bp b/app/Android.bp
+--- a/app/Android.bp
++++ b/app/Android.bp
+@@ -10,7 +10,7 @@
+ android_app {
+     name: "Aperture",
+ 
+-    srcs: ["src/main/java/**/*.kt"],
++    srcs: ["src/main/java/**/*.kt", "src/main/java/**/*.java"],
+     resource_dirs: ["src/main/res"],
+     manifest: "src/main/AndroidManifest.xml",
+ 
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -45,6 +45,12 @@
+         <uses-library
+             android:name="androidx.camera.extensions.impl"
+             android:required="false" />
++
++        <activity
++            android:name=".RearPairActivity"
++            android:exported="false"
++            android:screenOrientation="portrait"
++            android:theme="@android:style/Theme.Material.NoActionBar" />
+ 
+         <activity
+             android:name=".CameraActivity"
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -165,6 +165,18 @@
+     private val gridButton by lazy { findViewById<Button>(R.id.gridButton) }
+     private val gridView by lazy { findViewById<GridView>(R.id.gridView) }
+     private val islandView by lazy { findViewById<IslandView>(R.id.islandView) }
++    private val hasRearPair by lazy { RearPairActivity.isSupported(this) }
++
++    private fun openRearPair(portrait: Boolean) {
++        if (keyguardManager.isKeyguardLocked || viewModel.cameraState.value != CameraState.IDLE ||
++            viewModel.cameraMode.value != CameraMode.PHOTO || viewModel.inSingleCaptureMode.value
++        ) return
++        // CameraX cannot configure this provider's VSDoF session parameters.
++        // loadData() rebinds the regular camera when this activity restarts.
++        viewModel.cameraController.unbind()
++        startActivity(Intent(this, RearPairActivity::class.java).putExtra("portrait", portrait))
++    }
++
+     private val lensSelectorLayout by lazy { findViewById<LensSelectorLayout>(R.id.lensSelectorLayout) }
+     private val levelerView by lazy { findViewById<LevelerView>(R.id.levelerView) }
+     private val mainLayout by lazy { findViewById<ConstraintLayout>(R.id.mainLayout) }
+@@ -764,9 +776,16 @@
+             viewModel.lenses.collectLatest { (activeCamera, availableCameras) ->
+                 // Update lens selector
+                 activeCamera?.let {
++                    val rearPair = it.cameraFacing == CameraFacing.BACK &&
++                            viewModel.cameraMode.value == CameraMode.PHOTO &&
++                            !viewModel.inSingleCaptureMode.value &&
++                            this@CameraActivity !is SecureCameraActivity &&
++                            !keyguardManager.isKeyguardLocked && hasRearPair
+                     lensSelectorLayout.setCamera(
+                         it,
+-                        availableCameras,
++                        if (rearPair) availableCameras.filter { cam -> cam.cameraId !in setOf("2", "3") }
++                        else availableCameras,
++                        if (rearPair) ::openRearPair else null,
+                     )
+                 }
+             }
+diff --git a/app/src/main/java/org/lineageos/aperture/RearPairActivity.java b/app/src/main/java/org/lineageos/aperture/RearPairActivity.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/aperture/RearPairActivity.java
+@@ -0,0 +1,504 @@
++// SPDX-License-Identifier: Apache-2.0
++package org.lineageos.aperture;
++
++import android.Manifest;
++import android.app.Activity;
++import android.content.*;
++import android.content.pm.PackageManager;
++import android.content.res.ColorStateList;
++import android.graphics.*;
++import android.graphics.drawable.GradientDrawable;
++import android.hardware.camera2.*;
++import android.hardware.camera2.params.*;
++import android.media.*;
++import android.net.Uri;
++import android.os.*;
++import android.provider.MediaStore;
++import android.util.Log;
++import android.view.*;
++import android.widget.*;
++
++import java.io.*;
++import java.nio.ByteBuffer;
++import java.util.*;
++
++public final class RearPairActivity extends Activity implements SurfaceHolder.Callback {
++    static final String TAG = "RearPairActivity";
++    static final int MINT = 0xfff8d96b, WHITE = 0xfff8fbfb, DARK = 0xff080808;
++    static final int W = 1280, H = 960;
++    final Handler ui = new Handler(Looper.getMainLooper());
++    CameraDevice device;
++    CameraCaptureSession session;
++    CameraCharacteristics info;
++    ImageReader photos;
++    SurfaceView view;
++    TextView title, status, portrait, mono, strength;
++    SeekBar slider;
++    View shutter;
++    long shotNumber;
++    boolean active, ready, paired = true, opening, shooting, requested;
++    int generation, retries, level = 8;
++
++    static boolean isSupported(Context ctx) {
++        if (!"RE8DDCL1".equals(Build.DEVICE) && !"doki".equals(Build.DEVICE)) return false;
++        try {
++            CameraManager manager = ctx.getSystemService(CameraManager.class);
++            CameraCharacteristics pair = manager.getCameraCharacteristics("3");
++            if (!pair.getPhysicalCameraIds().containsAll(Arrays.asList("0", "2"))) return false;
++            for (CaptureRequest.Key<?> key : pair.getAvailableCaptureRequestKeys()) {
++                if (key.getName().equals("com.mediatek.multicamfeature.multiCamFeatureMode"))
++                    return true;
++            }
++        } catch (CameraAccessException | RuntimeException ignored) {
++            // The provider configuration can vary between builds.
++        }
++        return false;
++    }
++
++    int dp(int x) {
++        return Math.round(x * getResources().getDisplayMetrics().density);
++    }
++
++    GradientDrawable shape(int color, int border) {
++        GradientDrawable bg = new GradientDrawable();
++        bg.setColor(color);
++        bg.setCornerRadius(dp(50));
++        if (border != 0) bg.setStroke(dp(4), border);
++        return bg;
++    }
++
++    TextView text(String title, int sp, int color) {
++        TextView t = new TextView(this);
++        t.setGravity(Gravity.CENTER);
++        t.setText(title);
++        t.setTextSize(sp);
++        t.setTextColor(color);
++        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
++        return t;
++    }
++
++    LinearLayout row() {
++        LinearLayout l = new LinearLayout(this);
++        l.setGravity(Gravity.CENTER);
++        return l;
++    }
++
++    @Override
++    public void onCreate(Bundle state) {
++        super.onCreate(state);
++        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
++        LinearLayout root = row();
++        root.setOrientation(LinearLayout.VERTICAL);
++        root.setBackgroundColor(DARK);
++        root.setOnApplyWindowInsetsListener(
++                (v, i) -> {
++                    android.graphics.Insets a =
++                            i.getInsets(
++                                    WindowInsets.Type.systemBars()
++                                            | WindowInsets.Type.displayCutout());
++                    v.setPadding(a.left, a.top, a.right, a.bottom);
++                    return i;
++                });
++        title = text("", 14, MINT);
++        title.setLetterSpacing(0.13f);
++        FrameLayout bar = new FrameLayout(this);
++        bar.addView(title, -1, dp(48));
++        TextView back = text("‹", 32, WHITE);
++        back.setContentDescription(getString(R.string.rear_back));
++        back.setOnClickListener(v -> finish());
++        bar.addView(back, new FrameLayout.LayoutParams(dp(54), dp(48), Gravity.START));
++        root.addView(bar, -1, dp(48));
++        FrameLayout stage = new FrameLayout(this);
++        stage.setBackgroundColor(Color.BLACK);
++        root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
++        view = new SurfaceView(this);
++        view.getHolder().setFixedSize(W, H);
++        view.getHolder().addCallback(this);
++        stage.addView(view, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
++        stage.addOnLayoutChangeListener(
++                (v, l, t, r, b, ol, ot, or, ob) -> {
++                    int w = Math.min(r - l, (b - t) * H / W);
++                    if (w > 0 && view.getLayoutParams().width != w)
++                        view.setLayoutParams(
++                                new FrameLayout.LayoutParams(w, w * W / H, Gravity.CENTER));
++                });
++        status = text("", 14, WHITE);
++        status.setOnClickListener(
++                v -> {
++                    if (session == null) {
++                        close();
++                        requested = false;
++                        start();
++                    }
++                });
++        root.addView(status, -1, dp(40));
++        LinearLayout control = row();
++        strength = text(getString(R.string.rear_depth, level), 14, MINT);
++        control.addView(strength, dp(88), dp(44));
++        slider = new SeekBar(this);
++        slider.setMin(1);
++        slider.setMax(15);
++        slider.setProgress(level);
++        slider.setThumbTintList(ColorStateList.valueOf(MINT));
++        slider.setProgressTintList(ColorStateList.valueOf(MINT));
++        slider.setContentDescription(getString(R.string.rear_depth_description));
++        slider.setOnSeekBarChangeListener(
++                new SeekBar.OnSeekBarChangeListener() {
++                    public void onStartTrackingTouch(SeekBar s) {}
++
++                    public void onStopTrackingTouch(SeekBar s) {
++                        if (session != null && paired) preview();
++                    }
++
++                    public void onProgressChanged(SeekBar s, int value, boolean user) {
++                        level = value;
++                        strength.setText(getString(R.string.rear_depth, level));
++                    }
++                });
++        control.addView(slider, dp(224), dp(44));
++        root.addView(control, -1, dp(46));
++        LinearLayout modes = row();
++        portrait = text(getString(R.string.rear_portrait), 15, WHITE);
++        mono = text(getString(R.string.rear_mono), 15, WHITE);
++        portrait.setOnClickListener(v -> select(true));
++        mono.setOnClickListener(v -> select(false));
++        modes.addView(portrait, dp(114), dp(42));
++        modes.addView(mono, dp(114), dp(42));
++        root.addView(modes, -1, dp(56));
++        FrameLayout buttons = new FrameLayout(this);
++        shutter = new View(this);
++        shutter.setContentDescription(getString(R.string.rear_shutter));
++        shutter.setBackground(shape(WHITE, MINT));
++        shutter.setOnClickListener(v -> takePhoto());
++        buttons.addView(shutter, new FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER));
++        root.addView(buttons, -1, dp(98));
++        setContentView(root);
++        select(getIntent().getBooleanExtra("portrait", true));
++    }
++
++    void select(boolean stereo) {
++        if (shooting) return;
++        close();
++        retries = 0;
++        paired = stereo;
++        title.setText(paired ? getString(R.string.rear_pair_title) : getString(R.string.rear_mono_title));
++        portrait.setBackground(shape(paired ? MINT : DARK, 0));
++        mono.setBackground(shape(!paired ? MINT : DARK, 0));
++        portrait.setTextColor(paired ? DARK : WHITE);
++        mono.setTextColor(!paired ? DARK : WHITE);
++        slider.setVisibility(paired ? View.VISIBLE : View.INVISIBLE);
++        strength.setVisibility(slider.getVisibility());
++        status.setText(getString(R.string.rear_start));
++        start();
++    }
++
++    @Override
++    protected void onResume() {
++        super.onResume();
++        active = true;
++        start();
++    }
++
++    @Override
++    protected void onPause() {
++        active = false;
++        close();
++        super.onPause();
++    }
++
++    public void surfaceCreated(SurfaceHolder h) {
++        ready = true;
++        start();
++    }
++
++    public void surfaceChanged(SurfaceHolder h, int f, int w, int ht) {}
++
++    public void surfaceDestroyed(SurfaceHolder h) {
++        ready = false;
++        close();
++    }
++
++    @Override
++    public void onRequestPermissionsResult(int code, String[] p, int[] results) {
++        super.onRequestPermissionsResult(code, p, results);
++        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) start();
++        else status.setText(getString(R.string.rear_permission));
++    }
++
++    void close() {
++        generation++;
++        opening = false;
++        shooting = false;
++        shutter.setEnabled(false);
++        shutter.setAlpha(.38f);
++        if (session != null) {
++            session.close();
++            session = null;
++        }
++        if (device != null) {
++            device.close();
++            device = null;
++        }
++        if (photos != null) {
++            photos.close();
++            photos = null;
++        }
++    }
++
++    void failed(String why) {
++        Log.e(TAG, why);
++        close();
++        status.setText(getString(R.string.rear_error));
++    }
++
++    void start() {
++        if (!active || !ready || opening || device != null || isFinishing()) return;
++        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
++            if (!requested) {
++                requested = true;
++                requestPermissions(new String[] {Manifest.permission.CAMERA}, 1);
++            }
++            return;
++        }
++        final int run = ++generation;
++        opening = true;
++        CameraManager mgr = getSystemService(CameraManager.class);
++        String id = paired ? "3" : "2";
++        try {
++            info = mgr.getCameraCharacteristics(id);
++            if (paired && !info.getPhysicalCameraIds().containsAll(Arrays.asList("0", "2")))
++                throw new IllegalStateException("Rear pair missing");
++            mgr.openCamera(
++                    id,
++                    new CameraDevice.StateCallback() {
++                        public void onOpened(CameraDevice d) {
++                            if (run != generation) {
++                                d.close();
++                                return;
++                            }
++                            opening = false;
++                            device = d;
++                            retries = 0;
++                            try {
++                                photos =
++                                        ImageReader.newInstance(
++                                                paired ? 3648 : 1600,
++                                                paired ? 2736 : 1200,
++                                                ImageFormat.JPEG,
++                                                2);
++                                photos.setOnImageAvailableListener(
++                                        r -> {
++                                            if (run == generation) receive(r);
++                                        },
++                                        ui);
++                                SessionConfiguration cfg =
++                                        new SessionConfiguration(
++                                                SessionConfiguration.SESSION_REGULAR,
++                                                Arrays.asList(
++                                                        new OutputConfiguration(
++                                                                view.getHolder().getSurface()),
++                                                        new OutputConfiguration(
++                                                                photos.getSurface())),
++                                                getMainExecutor(),
++                                                new CameraCaptureSession.StateCallback() {
++                                                    public void onConfigureFailed(
++                                                            CameraCaptureSession s) {
++                                                        if (run == generation)
++                                                            failed("Stream configuration failed");
++                                                    }
++
++                                                    public void onConfigured(
++                                                            CameraCaptureSession s) {
++                                                        if (run != generation) {
++                                                            s.close();
++                                                            return;
++                                                        }
++                                                        session = s;
++                                                        preview();
++                                                    }
++                                                });
++                                cfg.setSessionParameters(request(false));
++                                d.createCaptureSession(cfg);
++                            } catch (Exception e) {
++                                failed(e.toString());
++                            }
++                        }
++
++                        public void onDisconnected(CameraDevice d) {
++                            d.close();
++                            if (run == generation) failed("Disconnected");
++                        }
++
++                        public void onError(CameraDevice d, int code) {
++                            d.close();
++                            if (run != generation) return;
++                            if ((code == ERROR_CAMERA_IN_USE || code == ERROR_MAX_CAMERAS_IN_USE)
++                                    && retries++ < 3) {
++                                opening = false;
++                                ui.postDelayed(() -> { if (run == generation) start(); }, 300);
++                            } else failed("Camera error " + code);
++                        }
++                    },
++                    ui);
++        } catch (Exception e) {
++            failed(e.toString());
++        }
++    }
++
++    // The logical ID defaults to one sensor unless mode 1 is in the session parameters.
++    @SuppressWarnings({"unchecked", "rawtypes"})
++    CaptureRequest request(boolean still) throws CameraAccessException {
++        CaptureRequest.Builder b =
++                device.createCaptureRequest(
++                        still
++                                ? CameraDevice.TEMPLATE_STILL_CAPTURE
++                                : CameraDevice.TEMPLATE_PREVIEW);
++        b.addTarget(still ? photos.getSurface() : view.getHolder().getSurface());
++        if (still)
++            b.set(
++                    CaptureRequest.JPEG_ORIENTATION,
++                    info.get(CameraCharacteristics.SENSOR_ORIENTATION));
++        if (paired) {
++            int keys = 0;
++            for (CaptureRequest.Key key : info.getAvailableCaptureRequestKeys()) {
++                switch (key.getName()) {
++                    case "com.mediatek.multicamfeature.multiCamFeatureMode":
++                        b.set(key, new int[] {1});
++                        break;
++                    case "com.mediatek.vsdoffeature.vsdofFeaturePreviewMode":
++                        b.set(key, new int[] {1});
++                        break;
++                    case "com.mediatek.vsdoffeature.vsdofFeaturePreviewSize":
++                        b.set(key, new int[] {W, H});
++                        break;
++                    case "com.mediatek.stereofeature.doflevel":
++                        b.set(key, new int[] {level});
++                        break;
++                    default:
++                        continue;
++                }
++                keys++;
++            }
++            if (keys != 4) throw new IllegalStateException("Missing stereo controls");
++        }
++        return b.build();
++    }
++
++    void preview() {
++        try {
++            session.setRepeatingRequest(
++                    request(false),
++                    new CameraCaptureSession.CaptureCallback() {
++                        boolean started;
++
++                        public void onCaptureCompleted(
++                                CameraCaptureSession s,
++                                CaptureRequest req,
++                                TotalCaptureResult result) {
++                            if (session != s || shooting) return;
++                            if (!started) {
++                                started = true;
++                                shutter.setEnabled(true);
++                                shutter.setAlpha(1f);
++                                Log.i(TAG, "Live preview " + device.getId() + " depth " + level);
++                            }
++                            String msg = paired ? getString(R.string.rear_pair_active) : getString(R.string.rear_mono_active);
++                            if (paired)
++                                for (CaptureResult.Key<?> key : result.getKeys()) {
++                                    if (!"com.mediatek.stereofeature.stereowarning"
++                                            .equals(key.getName())) continue;
++                                    Object val = result.get(key);
++                                    if (val instanceof int[]
++                                            && ((int[]) val).length > 0
++                                            && ((int[]) val)[0] != 0)
++                                        msg = getString(R.string.rear_warning);
++                                }
++                            if (!msg.contentEquals(status.getText())) status.setText(msg);
++                        }
++                    },
++                    ui);
++        } catch (Exception e) {
++            failed(e.toString());
++        }
++    }
++
++    void takePhoto() {
++        if (shooting || session == null) return;
++        shooting = true;
++        shutter.setAlpha(.38f);
++        status.setText(getString(R.string.rear_taking));
++        final long shot = ++shotNumber;
++        final int run = generation;
++        try {
++            session.capture(
++                    request(true),
++                    new CameraCaptureSession.CaptureCallback() {
++                        public void onCaptureFailed(
++                                CameraCaptureSession s, CaptureRequest r, CaptureFailure f) {
++                            if (s == session) failed("Still capture failed");
++                        }
++                    },
++                    ui);
++            ui.postDelayed(
++                    () -> {
++                        if (run == generation && shooting && shotNumber == shot)
++                            failed("Still capture timed out");
++                    },
++                    10000);
++        } catch (Exception e) {
++            failed(e.toString());
++        }
++    }
++
++    void receive(ImageReader r) {
++        if (!shooting) return;
++        byte[] jpeg;
++        try (Image im = r.acquireNextImage()) {
++            if (im == null) return;
++            ByteBuffer data = im.getPlanes()[0].getBuffer();
++            jpeg = new byte[data.remaining()];
++            data.get(jpeg);
++        } catch (Exception e) {
++            failed(e.toString());
++            return;
++        }
++        shooting = false;
++        shutter.setAlpha(1f);
++        String name =
++                "IMG_" + (paired ? "Portrait_" : "Mono_") + System.currentTimeMillis() + ".jpg";
++        new Thread(
++                        () -> {
++                            ContentResolver cr = getContentResolver();
++                            ContentValues row = new ContentValues();
++                            row.put(MediaStore.Images.Media.DISPLAY_NAME, name);
++                            row.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
++                            row.put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/Camera");
++                            row.put(MediaStore.Images.Media.IS_PENDING, 1);
++                            Uri uri = null;
++                            try {
++                                uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, row);
++                                if (uri == null) throw new IOException("No media entry");
++                                try (OutputStream out = cr.openOutputStream(uri)) {
++                                    out.write(jpeg);
++                                }
++                                row.clear();
++                                row.put(MediaStore.Images.Media.IS_PENDING, 0);
++                                if (cr.update(uri, row, null, null) != 1)
++                                    throw new IOException("Could not publish");
++                                toast(getString(R.string.rear_saved));
++                            } catch (Exception e) {
++                                if (uri != null)
++                                    try {
++                                        cr.delete(uri, null, null);
++                                    } catch (Exception ignored) {
++                                    }
++                                toast(getString(R.string.rear_save_failed));
++                            }
++                        })
++                .start();
++    }
++
++    void toast(String msg) {
++        ui.post(() -> Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_SHORT).show());
++    }
++}
+diff --git a/app/src/main/java/org/lineageos/aperture/ui/views/LensSelectorLayout.kt b/app/src/main/java/org/lineageos/aperture/ui/views/LensSelectorLayout.kt
+--- a/app/src/main/java/org/lineageos/aperture/ui/views/LensSelectorLayout.kt
++++ b/app/src/main/java/org/lineageos/aperture/ui/views/LensSelectorLayout.kt
+@@ -43,7 +43,11 @@
+     var onZoomRatioChangeCallback: (zoomRatio: Float) -> Unit = {}
+     var onResetZoomRatioCallback: () -> Unit = {}
+ 
+-    fun setCamera(activeCamera: Camera, availableCameras: Collection<Camera>) {
++    fun setCamera(
++        activeCamera: Camera,
++        availableCameras: Collection<Camera>,
++        openRearPair: ((Boolean) -> Unit)? = null,
++    ) {
+         this.activeCamera = activeCamera
+ 
+         removeAllViews()
+@@ -90,6 +94,20 @@
+             }
+         }
+ 
++        if (openRearPair != null) {
++            for ((label, portrait) in listOf(R.string.rear_portrait to true, R.string.rear_mono to false)) {
++                addView(inflateButton().apply {
++                    layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, 36.px).apply {
++                        setMargins(5)
++                    }
++                    setPadding(9.px, 0, 9.px, 0)
++                    isAllCaps = false
++                    textSize = 12f
++                    setText(label)
++                    setOnClickListener { openRearPair(portrait) }
++                })
++            }
++        }
+         updateButtonsAttributes()
+     }
+ 
+diff --git a/app/src/main/res/values/rear_pair.xml b/app/src/main/res/values/rear_pair.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values/rear_pair.xml
+@@ -0,0 +1,19 @@
++<resources>
++    <string name="rear_portrait">Portrait</string>
++    <string name="rear_mono">Mono</string>
++    <string name="rear_back">Back to Aperture</string>
++    <string name="rear_depth">Depth  %1$d</string>
++    <string name="rear_depth_description">Depth of field level</string>
++    <string name="rear_shutter">Take photo</string>
++    <string name="rear_pair_title">REAR PAIR</string>
++    <string name="rear_mono_title">2 MP MONO</string>
++    <string name="rear_start">Starting camera…</string>
++    <string name="rear_permission">Allow camera access to preview. Tap to retry.</string>
++    <string name="rear_error">Camera unavailable. Tap here to retry.</string>
++    <string name="rear_pair_active">Rear pair active</string>
++    <string name="rear_mono_active">Monochrome sensor active</string>
++    <string name="rear_warning">Check light and subject distance</string>
++    <string name="rear_taking">Taking photo…</string>
++    <string name="rear_saved">Saved to DCIM/Camera</string>
++    <string name="rear_save_failed">Could not save photo</string>
++</resources>

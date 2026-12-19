@@ -1,0 +1,6 @@
+id=doki_stereo
+name=Doki Stereo Camera
+version=1.0
+versionCode=1
+author=Doki local build
+description=Enable OV02B1B and the rear logical pair on RMX3630 with the matching stereo driver and provider.

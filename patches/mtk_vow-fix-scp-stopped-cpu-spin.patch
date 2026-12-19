@@ -1,0 +1,25 @@
+--- a/modules/mtk_vow/vow.c
++++ b/modules/mtk_vow/vow.c
+@@ -559,8 +559,10 @@
+ 		return ret;
+ 	mutex_lock(&vow_lock);
+ 	if (scp_stopped) {
+-		ret = -EPIPE;
+-		goto unlock;
++		mutex_unlock(&vow_lock);
++		/* Avoid tight userspace read() spin while SCP is stopped/resetting */
++		msleep_interruptible(200);
++		return -EPIPE;
+ 	}
+ 	spin_lock_irqsave(&vow_rx_lock, flags);
+ 	info = notification;
+@@ -607,6 +609,9 @@
+ 		schedule_work(&vow_stop_work);
+ 		wake_up_interruptible(&voice_wait);
+ 		wake_up_interruptible(&vow_wait);
++	} else if (event == SCP_EVENT_READY) {
++		WRITE_ONCE(scp_stopped, false);
++		wake_up_interruptible(&vow_wait);
+ 	}
+ 	return NOTIFY_DONE;
+ }

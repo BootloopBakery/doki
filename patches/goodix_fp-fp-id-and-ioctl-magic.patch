@@ -1,0 +1,12 @@
+--- a/common/mindone/modules/goodix_fp/goodix_fp.c
++++ b/common/mindone/modules/goodix_fp/goodix_fp.c
+@@ -37,7 +37,7 @@
+-#define FP_IOC_MAGIC			'O'
++#define FP_IOC_MAGIC			'g'
+@@ -88,7 +88,7 @@
+ static int goodix_fp_id_show(struct seq_file *m, void *v)
+ {
+-	seq_puts(m, "G_3956\n");
++	seq_puts(m, "G_3956");
+ 	return 0;
+ }

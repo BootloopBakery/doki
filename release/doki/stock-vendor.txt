@@ -1,0 +1,19 @@
+Realme 10 4G RMX3630_14.0.0.2710(EX01)
+Stock rom/super.img, partition vendor_a, /build.prop
+SHA-256 7c3806d5338b152327f5eea6510dd17cb1ba59020d606158dd251523bfcbcada
+ro.vendor.build.fingerprint=oplus/ossi/ossi:12/SP1A.210812.016/1765266453161:user/release-keys
+ro.vendor.build.security_patch=2025-12-01
+
+Stock rom/vbmeta_vendor_a.img, avbtool info_image
+com.android.build.vendor.security_patch=2025-12-01
+
+Device tree device/realme/doki/BoardConfig.mk
+VENDOR_SECURITY_PATCH := 2025-12-01
+Update with the stock vendor blob set. Leave the platform and boot settings independent.
+
+Verified on lineage_doki-cp2a-userdebug, December 19, 2026 (Minsk)
+m out/target/product/doki/vendor/build.prop succeeded.
+vendor/build.prop reported ro.vendor.build.security_patch=2025-12-01.
+system/build.prop retained ro.build.version.security_patch=2026-12-01.
+The generated vendor AVB build rule passed com.android.build.vendor.security_patch:2025-12-01.
+No new images or OTA were built for this check.

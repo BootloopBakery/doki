@@ -1,0 +1,72 @@
+--- a/modules/mtk_chg_det/adapter.c
++++ b/modules/mtk_chg_det/adapter.c
+@@ -4,6 +4,7 @@
+ #include <mindone/compat-power-supply.h>
+ #include <linux/device.h>
+ #include <linux/err.h>
++#include <linux/i2c.h>
+ #include <linux/iio/consumer.h>
+ #include <linux/interrupt.h>
+ #include <linux/module.h>
+@@ -139,7 +140,9 @@
+ void *mindone_chr_bc12_get(void *device)
+ {
+ 	struct platform_device *pdev = device;
+-	struct platform_device *supplier;
++	struct platform_device *supplier_pdev;
++	struct i2c_client *supplier_i2c;
++	struct device *supplier = NULL;
+ 	struct device_node *node;
+ 	struct power_supply *psy;
+ 	int ret;
+@@ -147,15 +150,22 @@
+ 	node = of_parse_phandle(pdev->dev.of_node, "bc12", 0);
+ 	if (!node)
+ 		return ERR_PTR(-ENODEV);
+-	supplier = of_find_device_by_node(node);
++	supplier_pdev = of_find_device_by_node(node);
++	if (supplier_pdev) {
++		supplier = &supplier_pdev->dev;
++	} else {
++		supplier_i2c = of_find_i2c_device_by_node(node);
++		if (supplier_i2c)
++			supplier = &supplier_i2c->dev;
++	}
+ 	of_node_put(node);
+ 	if (!supplier)
+ 		return ERR_PTR(-EPROBE_DEFER);
+-	if (!device_trylock(&supplier->dev)) {
++	if (!device_trylock(supplier)) {
+ 		ret = -EPROBE_DEFER;
+ 		goto put;
+ 	}
+-	ret = mindone_chr_link_locked(&pdev->dev, &supplier->dev);
++	ret = mindone_chr_link_locked(&pdev->dev, supplier);
+ 	if (ret)
+ 		goto unlock;
+ 	psy = mindone_power_supply_get_by_reference(
+@@ -164,19 +174,19 @@
+ 		ret = psy ? PTR_ERR(psy) : -EPROBE_DEFER;
+ 		goto unlock;
+ 	}
+-	if (psy->dev.parent != &supplier->dev) {
++	if (psy->dev.parent != supplier) {
+ 		power_supply_put(psy);
+ 		ret = -ENODEV;
+ 		goto unlock;
+ 	}
+-	device_unlock(&supplier->dev);
+-	put_device(&supplier->dev);
++	device_unlock(supplier);
++	put_device(supplier);
+ 	return psy;
+ 
+ unlock:
+-	device_unlock(&supplier->dev);
++	device_unlock(supplier);
+ put:
+-	put_device(&supplier->dev);
++	put_device(supplier);
+ 	return ERR_PTR(ret);
+ }
+ 

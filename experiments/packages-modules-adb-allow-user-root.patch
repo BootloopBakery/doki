@@ -1,0 +1,30 @@
+# Debug-only patch: allow `adb root` on non-debuggable (user) builds.
+# Pair with device/realme/RMX3630/rootdir/system/etc/init/adbroot.rc.
+# Revert before any public release build!
+
+--- a/daemon/main.cpp
++++ b/daemon/main.cpp
+@@ -87,6 +87,10 @@ static bool should_drop_privileges() {
+     if (ro_debuggable && adb_root) {
+         drop = false;
+     }
++    // Allow adb root on non-debuggable (user) builds as well.
++    if (adb_root) {
++        drop = false;
++    }
+     // ... and "adb unroot" lets you explicitly drop privileges.
+     if (adb_unroot) {
+         drop = true;
+--- a/daemon/restart_service.cpp
++++ b/daemon/restart_service.cpp
+@@ -39,20 +39,10 @@ void restart_root_service(unique_fd fd) {
+         return;
+     }
+ 
+-    // (stock checks __android_log_is_debuggable() / persist.sys.root_access)
+-    // Replace body in restart_root_service() with:
++    // Allow adb root regardless of build debuggability.
+     LOG(INFO) << "adbd restarting as root";
+     android::base::SetProperty("service.adb.root", "1");
+     WriteFdExactly(fd.get(), "restarting adbd as root\n");
+ }

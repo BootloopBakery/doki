@@ -1,0 +1,152 @@
+--- a/modules/imgsensor_isp6s/common/v1_1/imgsensor_hw.c
++++ b/modules/imgsensor_isp6s/common/v1_1/imgsensor_hw.c
+@@ -16,6 +16,7 @@
+ #include <linux/moduleparam.h>
+ 
+ #include "imgsensor_sensor.h"
++#include "kd_imgsensor.h"
+ #include "imgsensor_hw.h"
+ int curr_sensor_id;// prize add by zhuzhengjiang for camera 20220110 start
+ int last_sensor_idx; // prize add by zhuzhengjiang for  switch camera slow
+@@ -104,6 +105,7 @@
+ 	INIT_DELAYED_WORK(&phw->warm_off_work, imgsensor_hw_warm_off_work_fn);
+ 	phw->power_owner = IMGSENSOR_SENSOR_IDX_NONE;
+ 	phw->rail_owner_idx = IMGSENSOR_SENSOR_IDX_NONE;
++	phw->doki_rear_mask = 0;
+ 	phw->warm_pending = false;
+ 	phw->last_reopen_warm = false;
+ 	phw->warm_platform_seq = NULL;
+@@ -396,8 +398,12 @@
+ 		IMGSENSOR_HW_POWER_STATUS_OFF, platform_seq, rail_str, true);
+ 	sensor_ret = imgsensor_hw_power_sequence(phw, rail_idx,
+ 		IMGSENSOR_HW_POWER_STATUS_OFF, sensor_power_sequence, name, false);
+-	phw->rail_owner_idx = IMGSENSOR_SENSOR_IDX_NONE;
+-	WRITE_ONCE(phw->power_owner, IMGSENSOR_SENSOR_IDX_NONE);
++	/* The surviving rear sensor keeps its own rails and LDO8 reference. */
++	if (phw->doki_rear_mask)
++		WRITE_ONCE(phw->doki_rear_mask, phw->doki_rear_mask & ~BIT(rail_idx));
++	phw->rail_owner_idx = phw->doki_rear_mask ?
++		__ffs(phw->doki_rear_mask) : IMGSENSOR_SENSOR_IDX_NONE;
++	WRITE_ONCE(phw->power_owner, phw->rail_owner_idx);
+ 	WRITE_ONCE(phw->last_reopen_warm, false);
+ 	wake_up_all(&phw->power_wait);
+ 	return platform_ret != IMGSENSOR_RETURN_SUCCESS ? platform_ret : sensor_ret;
+@@ -448,11 +454,26 @@
+ 	return warm;
+ }
+ 
++/* Only this matched pair has independent reset, clocks and analogue rails.
++ * LDO8 is reference counted in wl2868c. SUB shares pins and LDO5 with MAIN2.
++ */
++static u8 doki_rear_bit(enum IMGSENSOR_SENSOR_IDX idx, const char *name)
++{
++	if ((idx == IMGSENSOR_SENSOR_IDX_MAIN &&
++	     !strcmp(name, SENSOR_DRVNAME_S5KJN1_MIPI_RAW_DOKI)) ||
++	    (idx == IMGSENSOR_SENSOR_IDX_MAIN2 &&
++	     !strcmp(name, SENSOR_DRVNAME_OV02B1B_MIPI_MONO_DOKI)))
++		return BIT(idx);
++	return 0;
++}
++
+ static bool imgsensor_hw_power_held(struct IMGSENSOR_HW *phw,
+-				    enum IMGSENSOR_SENSOR_IDX sensor_idx)
++				    enum IMGSENSOR_SENSOR_IDX sensor_idx, u8 rear_bit)
+ {
+ 	enum IMGSENSOR_SENSOR_IDX owner = READ_ONCE(phw->power_owner);
+ 
++	if (READ_ONCE(phw->doki_rear_mask))
++		return !rear_bit;
+ 	return owner != IMGSENSOR_SENSOR_IDX_NONE && owner != sensor_idx;
+ }
+ 
+@@ -469,6 +490,7 @@
+ 	enum IMGSENSOR_RETURN ret;
+ 	unsigned long start;
+ 	unsigned int hold_ms;
++	u8 rear_bit;
+ 	char *name;
+ 	char str_index[LENGTH_FOR_SNPRINTF];
+ 
+@@ -480,6 +502,7 @@
+ 	if ((unsigned int)sensor_idx >= IMGSENSOR_SENSOR_IDX_MAX_NUM)
+ 		return IMGSENSOR_RETURN_ERROR;
+ 	name = psensor->inst.psensor_list->name;
++	rear_bit = doki_rear_bit(sensor_idx, name);
+ 	if (phw->enable_sensor_by_index[sensor_idx] &&
+ 	    !strstr(phw->enable_sensor_by_index[sensor_idx], name))
+ 		return IMGSENSOR_RETURN_ERROR;
+@@ -514,12 +537,12 @@
+ 					      phw->warm_sensor_name);
+ 	}
+ 	if (pwr_status == IMGSENSOR_HW_POWER_STATUS_ON &&
+-	    imgsensor_hw_power_held(phw, sensor_idx)) {
++	    imgsensor_hw_power_held(phw, sensor_idx, rear_bit)) {
+ 		unsigned long deadline = jiffies + msecs_to_jiffies(IMGSENSOR_HW_POWER_WAIT_MS);
+ 
+ 		owner = phw->power_owner;
+ 		start = jiffies;
+-		while (imgsensor_hw_power_held(phw, sensor_idx) &&
++		while (imgsensor_hw_power_held(phw, sensor_idx, rear_bit) &&
+ 		       !READ_ONCE(phw->warm_pending)) {
+ 			long rem = (long)(deadline - jiffies);
+ 
+@@ -527,24 +550,37 @@
+ 				break;
+ 			mutex_unlock(&phw->power_mutex);
+ 			wait_event_timeout(phw->power_wait,
+-					   !imgsensor_hw_power_held(phw, sensor_idx) ||
++					   !imgsensor_hw_power_held(phw, sensor_idx, rear_bit) ||
+ 					   READ_ONCE(phw->warm_pending),
+ 					   rem);
+ 			mutex_lock(&phw->power_mutex);
+ 		}
+ 		if (phw->warm_pending)
+ 			goto retry_warm;
+-		if (!imgsensor_hw_power_held(phw, sensor_idx))
++		if (!imgsensor_hw_power_held(phw, sensor_idx, rear_bit))
+ 			pr_info("%s: sensor %d waited %u ms for sensor %d to release the shared supplies\n",
+ 				__func__, sensor_idx, jiffies_to_msecs(jiffies - start), owner);
+ 	}
+ 	if (pwr_status == IMGSENSOR_HW_POWER_STATUS_ON &&
+-	    imgsensor_hw_power_held(phw, sensor_idx)) {
++	    imgsensor_hw_power_held(phw, sensor_idx, rear_bit)) {
+ 		pr_info("%s: sensor %d refused, sensor %d holds the shared supplies\n",
+ 			__func__, sensor_idx, phw->power_owner);
+ 		ret = IMGSENSOR_RETURN_BUSY;
+ 		goto unlock;
+ 	}
++	if (phw->doki_rear_mask) {
++		/* Do not double-enable a rail or close an inactive sensor. */
++		if (!!(phw->doki_rear_mask & rear_bit) ==
++		    (pwr_status == IMGSENSOR_HW_POWER_STATUS_ON)) {
++			ret = IMGSENSOR_RETURN_SUCCESS;
++			goto unlock;
++		}
++		if (pwr_status == IMGSENSOR_HW_POWER_STATUS_OFF) {
++			ret = imgsensor_hw_power_off_locked(phw, sensor_idx,
++							   platform_sequence, name);
++			goto unlock;
++		}
++	}
+ 	if (pwr_status == IMGSENSOR_HW_POWER_STATUS_OFF &&
+ 	    (phw->power_owner != sensor_idx || phw->warm_pending)) {
+ 		ret = IMGSENSOR_RETURN_SUCCESS;
+@@ -589,6 +625,8 @@
+ 
+ 	ret = platform_ret != IMGSENSOR_RETURN_SUCCESS ? platform_ret : sensor_ret;
+ 	if (ret == IMGSENSOR_RETURN_SUCCESS) {
++		if (rear_bit)
++			WRITE_ONCE(phw->doki_rear_mask, phw->doki_rear_mask | rear_bit);
+ 		phw->rail_owner_idx = sensor_idx;
+ 		WRITE_ONCE(phw->power_owner, sensor_idx);
+ 	}
+--- a/modules/imgsensor_isp6s/common/v1_1/imgsensor_hw.h
++++ b/modules/imgsensor_isp6s/common/v1_1/imgsensor_hw.h
+@@ -84,6 +84,7 @@
+ 	struct delayed_work warm_off_work;
+ 	bool warm_pending;
+ 	bool last_reopen_warm;
++	u8 doki_rear_mask;
+ 	struct IMGSENSOR_HW_POWER_SEQ *warm_platform_seq;
+ 	char warm_sensor_name[64];
+ };

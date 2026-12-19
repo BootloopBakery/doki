@@ -1,0 +1,17 @@
+--- a/proprietary/odm/etc/audio/audio_device/audio_device.xml
++++ b/proprietary/odm/etc/audio/audio_device/audio_device.xml
+@@ -42,8 +42,14 @@
+         <path name="speaker_output" value="turnon">
+             <kctl name="DAC In Mux" value="Normal Path" />
+             <kctl name="LOL Mux" value="Playback" />
++            <!-- MT6366 handset gain is inverted. Index 12 is -4 dB. -->
++            <kctl name="Handset Volume" value="12" />
++            <kctl name="RCV Mux" value="Media Playback" />
++            <kctl name="Ext_Reciver_Amp Switch" value="1" />
+         </path>
+         <path name="speaker_output" value="turnoff">
++            <kctl name="Ext_Reciver_Amp Switch" value="0" />
++            <kctl name="RCV Mux" value="Open" />
+             <kctl name="LOL Mux" value="Open" />
+         </path>
+         <!--headhpone_speaker output-->

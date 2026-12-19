@@ -1,0 +1,1004 @@
+diff --git a/mindone/BUILD.bazel b/mindone/BUILD.bazel
+index ab48e3f9a..19f0c8c57 100644
+--- a/mindone/BUILD.bazel
++++ b/mindone/BUILD.bazel
+@@ -60,6 +60,10 @@ kernel_build(
+     outs = [
+         "mindone.dtb",
+         "mindone-overlay.dtbo",
++        "rmx3630.dtb",
++        "rmx3630-overlay.dtbo",
++        "rmx3630-full.dtb",
++        "rmx3630-full-overlay.dtbo",
+     ],
+     arch = "arm64",
+     base_kernel = "@gki_prebuilts//kernel_aarch64",
+@@ -77,6 +81,10 @@ kernel_build(
+         "modules",
+         "mindone.dtb",
+         "mindone-overlay.dtbo",
++        "rmx3630.dtb",
++        "rmx3630-overlay.dtbo",
++        "rmx3630-full.dtb",
++        "rmx3630-full-overlay.dtbo",
+     ],
+     makefile = "//common:Makefile",
+     module_outs = _MINDONE_IN_TREE_MODULES,
+@@ -113,3 +121,15 @@ kernel_compile_commands(
+         "//common/mindone/modules:mindone_modules",
+     ],
+ )
++
++kernel_modules_install(
++    name = "rmx3630_modules_install",
++    kernel_build = ":mindone",
++    kernel_modules = ["//common/mindone/modules:rmx3630_adb_modules"],
++)
++
++kernel_modules_install(
++    name = "rmx3630_full_modules_install",
++    kernel_build = ":mindone",
++    kernel_modules = ["//common/mindone/modules:rmx3630_full_modules"],
++)
+diff --git a/mindone/dts/Makefile b/mindone/dts/Makefile
+index e7e9f26ee..4237f8757 100644
+--- a/mindone/dts/Makefile
++++ b/mindone/dts/Makefile
+@@ -2,5 +2,9 @@
+ # SPDX-FileCopyrightText: 2026 The LineageOS Project
+ dtb-y += mindone.dtb
+ dtb-y += mindone-overlay.dtbo
++dtb-y += rmx3630.dtb
++dtb-y += rmx3630-overlay.dtbo
+ DTC_FLAGS += -@
+ DTC_INCLUDE := $(srctree)/$(dtstree)/include $(DTC_INCLUDE)
++dtb-y += rmx3630-full.dtb
++dtb-y += rmx3630-full-overlay.dtbo
+diff --git a/mindone/modules/BUILD.bazel b/mindone/modules/BUILD.bazel
+index 02488eeb6..dca689a66 100644
+--- a/mindone/modules/BUILD.bazel
++++ b/mindone/modules/BUILD.bazel
+@@ -1027,13 +1027,15 @@ ddk_submodule(
+     local_defines = [
+         "CONFIG_MTK_ENABLE_GENIEZONE=1",
+         "CONFIG_MTK_CMDQ_MBOX_EXT=1",
++        "CONFIG_TRUSTONIC_TEE_SUPPORT=1",
+     ],
+     copts = _MINDONE_COPTS,
+     deps = [
+         ":mindone_headers",
++        ":mobicore_headers",
+         ":mindone_batch_l2_2",
+         ":mindone_batch_l0_7",
+-        ":tkcore",
++        ":mcDrvModule",
+     ],
+ )
+ 
+@@ -1511,9 +1513,10 @@ ddk_submodule(
+     copts = _MINDONE_COPTS,
+     deps = [
+         ":mindone_headers",
++        ":mobicore_headers",
+         ":mindone_batch_l1_3",
+         ":mindone_batch_l0_6",
+-        ":tkcore",
++        ":mcDrvModule",
+     ],
+ )
+ 
+@@ -1613,6 +1616,11 @@ ddk_module(
+         "imgsensor_isp6s/common/v1_1/imgsensor_sensor_list.c",
+         "imgsensor_isp6s/common/v1_1/imx766_mipi_raw/imx766mipiraw_Sensor.c",
+         "imgsensor_isp6s/common/v1_1/imx766_mipi_raw/imx766_eeprom.c",
++        "imgsensor_isp6s/common/v1_1/s5kjn1_mipi_raw_doki/s5kjn1mipiraw_Sensor.c",
++        "imgsensor_isp6s/common/v1_1/ov16a1q_mipi_raw_doki/ov16a1qmipiraw_Sensor.c",
++        "imgsensor_isp6s/common/v1_1/ov02b1b_mipi_mono_doki/ov02b1bmipimono_Sensor.c",
++        "imgsensor_isp6s/common/v1_1/sc201cs_mipi_mono_doki/sc201csmipimono_Sensor.c",
++        "imgsensor_isp6s/common/v1_1/camera_hw/wl2868c_hw/wl2868c_hw.c",
+         "imgsensor_isp6s/common/v1_1/seninf_clk.c",
+         "imgsensor_isp6s/common/v1_1/seninf.c",
+         "imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_cfg_table.c",
+@@ -1643,11 +1651,20 @@ ddk_module(
+         "imgsensor_isp6s/common/v1_1/n3d_fsync",
+         "imgsensor_isp6s/common/v1_1/n3d_fsync/frame-sync",
+         "imgsensor_isp6s/common/v1_1/imx766_mipi_raw",
++        "imgsensor_isp6s/common/v1_1/s5kjn1_mipi_raw_doki",
++        "imgsensor_isp6s/common/v1_1/ov16a1q_mipi_raw_doki",
++        "imgsensor_isp6s/common/v1_1/ov02b1b_mipi_mono_doki",
++        "imgsensor_isp6s/common/v1_1/sc201cs_mipi_mono_doki",
++        "wl2868c",
+         "include",
+     ],
+     local_defines = [
+         "NO_I2C_MTK",
+         "NO_CLK_METER",
++        "S5KJN1_MIPI_RAW_DOKI=1",
++        "OV16A1Q_MIPI_RAW_DOKI=1",
++        "OV02B1B_MIPI_MONO_DOKI=1",
++        "SC201CS_MIPI_MONO_DOKI=1",
+         "SENINF_USE_RPM",
+         "DFS_CTRL_BY_OPP",
+         "SENINF_N3D_SUPPORT",
+@@ -1655,6 +1672,7 @@ ddk_module(
+     ],
+     copts = _MINDONE_COPTS,
+     deps = [
++        ":wl2868c",
+         ":mindone_headers",
+         ":mindone_batch_l0_4",
+     ],
+@@ -2529,6 +2547,7 @@ ddk_submodule(
+     ], allow_empty = True),
+     includes = [
+         "mt6789_mt6366",
++        "sia81xx_pa",
+         "include/sound/soc/mediatek/mt6789",
+         "include/drivers/misc/mediatek/include",
+         "include",
+@@ -2541,8 +2560,8 @@ ddk_submodule(
+     deps = [
+         ":mindone_headers",
+         ":mindone_batch_l0_5",
+-        ":snd_soc_aw87xxx",
+         ":snd_soc_mt6789_afe",
++        ":sia81xx_pa",
+     ],
+ )
+ 
+@@ -4551,10 +4570,15 @@ ddk_submodule(
+         "include/drivers/mmc/core",
+         "include",
+     ],
++    local_defines = [
++        "CONFIG_TRUSTONIC_TEE_SUPPORT=1",
++    ],
+     copts = _MINDONE_COPTS,
+     deps = [
+         ":mindone_headers",
++        ":mobicore_headers",
+         ":mindone_batch_l0_6",
++        ":mcDrvModule",
+     ],
+ )
+ 
+@@ -5911,7 +5935,6 @@ kernel_module_group(
+         ":musb_hdrc",
+         ":scp",
+         ":sensorhub",
+-        ":snd_soc_aw87xxx",
+         ":snd_soc_mt6789_afe",
+         ":snd_soc_mtk_common",
+         ":sspm_v3",
+@@ -5922,3 +5945,293 @@ kernel_module_group(
+         ":wmt_drv",
+     ],
+ )
++
++ddk_module(
++    name = "rmx3630_earlyfb",
++    srcs = [
++        "rmx3630_earlyfb/rmx3630_earlyfb.c",
++    ],
++    out = "rmx3630_earlyfb.ko",
++    kernel_build = "//common/mindone:mindone",
++    copts = _MINDONE_COPTS,
++)
++
++kernel_module_group(
++    name = "rmx3630_adb_modules",
++    srcs = [
++        ":rmx3630_earlyfb",
++        ":clkbuf",
++        ":musb_hdrc",
++        ":mindone_batch_l0_0",
++        ":mindone_batch_l0_1",
++        ":mindone_batch_l0_2",
++        ":mindone_batch_l0_3",
++        ":mindone_batch_l0_4",
++        ":mindone_batch_l0_6",
++        ":mindone_batch_l0_7",
++        ":mindone_batch_l1_0",
++        ":mindone_batch_l1_1",
++        ":mindone_batch_l1_3",
++    ],
++)
++
++ddk_headers(
++    name = "wl2868c_headers",
++    hdrs = ["wl2868c/wl2868c.h"],
++    includes = ["wl2868c"],
++)
++
++ddk_headers(
++    name = "sia81xx_pa_headers",
++    hdrs = ["sia81xx_pa/sia81xx_pa.h"],
++    includes = ["sia81xx_pa"],
++)
++
++ddk_module(
++    name = "wl2868c",
++    srcs = ["wl2868c/wl2868c.c"],
++    hdrs = ["wl2868c/wl2868c.h"],
++    includes = ["wl2868c"],
++    out = "wl2868c.ko",
++    kernel_build = "//common/mindone:mindone",
++    copts = _MINDONE_COPTS,
++)
++
++ddk_module(
++    name = "sia81xx_pa",
++    srcs = ["sia81xx_pa/sia81xx_pa.c"],
++    hdrs = ["sia81xx_pa/sia81xx_pa.h"],
++    includes = ["sia81xx_pa"],
++    out = "sia81xx_pa.ko",
++    kernel_build = "//common/mindone:mindone",
++    copts = _MINDONE_COPTS,
++)
++
++ddk_module(
++    name = "panel_oplus2269c_ams643ag01",
++    srcs = ["panel_oplus2269c_ams643ag01/panel_oplus2269c_ams643ag01.c"],
++    includes = [
++        "include",
++        "include/include/uapi",
++        "mtk_panel_ext",
++        "mediatek_drm_v2",
++        "wl2868c",
++    ],
++    out = "panel_oplus2269c_ams643ag01.ko",
++    kernel_build = "//common/mindone:mindone",
++    copts = _MINDONE_COPTS,
++    deps = [
++        ":mindone_headers",
++        ":mindone_batch_l0_5",
++        ":wl2868c",
++    ],
++)
++
++ddk_module(
++    name = "focaltech_ft3518",
++    srcs = ["focaltech_ft3518/focaltech_ft3518.c"],
++    includes = [
++        "include",
++        "mtk_disp_notify",
++    ],
++    out = "focaltech_ft3518.ko",
++    kernel_build = "//common/mindone:mindone",
++    copts = _MINDONE_COPTS,
++    deps = [
++        ":mindone_headers",
++        ":mindone_batch_l0_4",
++    ],
++)
++
++ddk_module(
++    name = "bq2589x_charger",
++    srcs = ["bq2589x_charger/bq2589x_charger.c"],
++    includes = [
++        "include",
++        "charger_class",
++    ],
++    out = "bq2589x_charger.ko",
++    kernel_build = "//common/mindone:mindone",
++    copts = _MINDONE_COPTS,
++    deps = [
++        ":mindone_headers",
++        ":mindone_batch_l0_3",
++    ],
++)
++
++ddk_module(
++    name = "sgm7220_typec",
++    srcs = ["sgm7220_typec/sgm7220_typec.c"],
++    includes = ["include"],
++    out = "sgm7220_typec.ko",
++    kernel_build = "//common/mindone:mindone",
++    copts = _MINDONE_COPTS,
++    deps = [":mindone_headers"],
++)
++
++ddk_module(
++    name = "goodix_fp",
++    srcs = ["goodix_fp/goodix_fp.c"],
++    includes = [
++        "include",
++        "mtk_disp_notify",
++        "wl2868c",
++    ],
++    out = "goodix_fp.ko",
++    kernel_build = "//common/mindone:mindone",
++    copts = _MINDONE_COPTS,
++    deps = [
++        ":mindone_headers",
++        ":mindone_batch_l0_4",
++        ":wl2868c",
++    ],
++)
++
++ddk_module(
++    name = "regulator_vibrator",
++    srcs = ["regulator_vibrator/regulator_vibrator.c"],
++    out = "regulator_vibrator.ko",
++    kernel_build = "//common/mindone:mindone",
++    copts = _MINDONE_COPTS,
++)
++
++ddk_module(
++    name = "aw36518_flashlight",
++    srcs = ["aw36518_flashlight/aw36518_flashlight.c"],
++    includes = [
++        "include",
++        "flashlight",
++    ],
++    out = "aw36518_flashlight.ko",
++    kernel_build = "//common/mindone:mindone",
++    copts = _MINDONE_COPTS,
++    deps = [
++        ":mindone_headers",
++        ":mindone_batch_l0_6",
++    ],
++)
++
++ddk_headers(
++    name = "mobicore_headers",
++    hdrs = glob(["mobicore/public/**/*.h"]),
++    includes = [
++        "mobicore/public",
++        "mobicore/public/GP",
++    ],
++)
++
++ddk_module(
++    name = "mcDrvModule",
++    srcs = [
++        "mobicore/admin.c",
++        "mobicore/client.c",
++        "mobicore/clientlib.c",
++        "mobicore/clock.c",
++        "mobicore/fastcall.c",
++        "mobicore/iwp.c",
++        "mobicore/logging.c",
++        "mobicore/main.c",
++        "mobicore/mcp.c",
++        "mobicore/mmu.c",
++        "mobicore/nq.c",
++        "mobicore/protocol.c",
++        "mobicore/protocol_be.c",
++        "mobicore/protocol_fe.c",
++        "mobicore/session.c",
++        "mobicore/teeclientapi.c",
++        "mobicore/user.c",
++        "mobicore/vlx_be.c",
++        "mobicore/vlx_common.c",
++        "mobicore/vlx_fe.c",
++        "mobicore/xen_be.c",
++        "mobicore/xen_common.c",
++        "mobicore/xen_fe.c",
++    ],
++    hdrs = glob(["mobicore/**/*.h"]),
++    includes = [
++        "mobicore",
++        "mobicore/mci",
++        "mobicore/public",
++    ],
++    out = "mcDrvModule.ko",
++    kernel_build = "//common/mindone:mindone",
++    copts = _MINDONE_COPTS + [
++        "-DNDEBUG",
++        "-DPLAT_DEFAULT_TEE_AFFINITY_MASK=0xE0",
++        "-Wno-declaration-after-statement",
++        "-Wno-unused-function",
++        "-Wno-unused-variable",
++    ],
++)
++
++kernel_module_group(
++    name = "rmx3630_full_modules",
++    srcs = [
++        ":mindone_batch_l0_3",
++        ":mindone_batch_l2_0",
++        ":mindone_batch_l2_1",
++        ":mindone_batch_l0_7",
++        ":mindone_batch_l0_0",
++        ":mindone_batch_l1_3",
++        ":mindone_batch_l6_0",
++        ":mindone_batch_l1_0",
++        ":mindone_batch_l1_1",
++        ":mindone_batch_l2_2",
++        ":ccci_dpmaif",
++        ":ccci_md_all",
++        ":ccci_util_lib",
++        ":mddp",
++        ":mindone_batch_l0_6",
++        ":clkbuf",
++        ":mindone_batch_l3_0",
++        ":mindone_batch_l0_2",
++        ":emi",
++        ":mindone_batch_l0_4",
++        ":mindone_batch_l4_0",
++        ":ged",
++        ":mindone_batch_l1_2",
++        ":imgsensor_isp6s",
++        ":mindone_batch_l0_5",
++        ":mainaf",
++        ":mali_kbase_mt6789",
++        ":mdp_drv_mt6789",
++        ":mediatek_drm",
++        ":mmqos_common",
++        ":mtk-lpm-dbg-common-v1",
++        ":mtk_charger_framework",
++        ":mtk_dvfsrc_helper",
++        ":mindone_batch_l0_1",
++        ":mtk_gpufreq_mt6789",
++        ":mtk_gpufreq_wrapper",
++        ":mtk_icc_core",
++        ":mtk_jpeg",
++        ":mtk_lpm",
++        ":mtk_qos",
++        ":mtk_sec_heap",
++        ":mtk_smi",
++        ":mtk_vcodec_dec_v1",
++        ":mtk_vcodec_enc_v1",
++        ":musb_hdrc",
++        ":scp",
++        ":sensorhub",
++        ":snd_soc_aw87xxx",
++        ":snd_soc_mt6789_afe",
++        ":snd_soc_mtk_common",
++        ":sspm_v3",
++        ":trusted_mem",
++        ":wlan_drv_gen4m_6789",
++        ":wmt_chrdev_wifi",
++        ":wmt_drv",
++        ":rmx3630_earlyfb",
++        ":wl2868c",
++        ":sia81xx_pa",
++        ":panel_oplus2269c_ams643ag01",
++        ":focaltech_ft3518",
++        ":bq2589x_charger",
++        ":sgm7220_typec",
++        ":goodix_fp",
++        ":regulator_vibrator",
++        ":aw36518_flashlight",
++        ":mcDrvModule",
++    ],
++)
+diff --git a/mindone/modules/cmdq_sec_drv/tee_client_api.h b/mindone/modules/cmdq_sec_drv/tee_client_api.h
+deleted file mode 120000
+index 255332e40..000000000
+--- a/mindone/modules/cmdq_sec_drv/tee_client_api.h
++++ /dev/null
+@@ -1 +0,0 @@
+-../include/drivers/tee/gpapi/public/client/tee_client_api.h
+\ No newline at end of file
+diff --git a/mindone/modules/extcon_mtk_usb/extcon_mtk_usb.c b/mindone/modules/extcon_mtk_usb/extcon_mtk_usb.c
+index 88884d078..dd8316ff2 100755
+--- a/mindone/modules/extcon_mtk_usb/extcon_mtk_usb.c
++++ b/mindone/modules/extcon_mtk_usb/extcon_mtk_usb.c
+@@ -31,6 +31,7 @@ struct mtk_extcon_info {
+ 	enum usb_role port_role;
+ 	bool port_audio;
+ 	bool bypss_typec_sink;
++	bool force_peripheral;
+ };
+ 
+ static DEFINE_MUTEX(mtk_usb_extcon_audio_lock);
+@@ -105,6 +106,11 @@ static int mtk_usb_extcon_desired_role(struct mtk_extcon_info *extcon,
+ 	*audio = extcon->port_audio;
+ 	spin_unlock_irqrestore(&extcon->state_lock, flags);
+ 
++	if (extcon->force_peripheral) {
++		*role = USB_ROLE_DEVICE;
++		*audio = false;
++		return 0;
++	}
+ 	if (*audio) {
+ 		*role = USB_ROLE_NONE;
+ 		return 0;
+@@ -275,13 +281,17 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
+ 	extcon->port_role = USB_ROLE_NONE;
+ 	extcon->bypss_typec_sink =
+ 		of_property_present(dev->of_node, "mediatek,bypss-typec-sink");
+-
+-	extcon->chg_psy = mindone_devm_power_supply_get_by_reference(dev, "charger");
+-	if (IS_ERR(extcon->chg_psy))
+-		return dev_err_probe(dev, PTR_ERR(extcon->chg_psy),
+-				     "no charger power supply\n");
+-	if (!extcon->chg_psy)
+-		return -EPROBE_DEFER;
++	extcon->force_peripheral =
++		of_property_present(dev->of_node, "rmx3630,force-peripheral");
++
++	if (!extcon->force_peripheral) {
++		extcon->chg_psy = mindone_devm_power_supply_get_by_reference(dev, "charger");
++		if (IS_ERR(extcon->chg_psy))
++			return dev_err_probe(dev, PTR_ERR(extcon->chg_psy),
++					     "no charger power supply\n");
++		if (!extcon->chg_psy)
++			return -EPROBE_DEFER;
++	}
+ 
+ 	extcon->role_sw = usb_role_switch_get(dev);
+ 	if (IS_ERR(extcon->role_sw))
+@@ -311,14 +321,16 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
+ 
+ 	platform_set_drvdata(pdev, extcon);
+ 
+-	extcon->psy_nb.notifier_call = mtk_usb_extcon_psy_notifier;
+-	ret = power_supply_reg_notifier(&extcon->psy_nb);
+-	if (ret)
+-		return dev_err_probe(dev, ret, "cannot watch power supplies\n");
+-	ret = devm_add_action_or_reset(dev, mtk_usb_extcon_psy_unreg,
+-				       &extcon->psy_nb);
+-	if (ret)
+-		return ret;
++	if (extcon->chg_psy) {
++		extcon->psy_nb.notifier_call = mtk_usb_extcon_psy_notifier;
++		ret = power_supply_reg_notifier(&extcon->psy_nb);
++		if (ret)
++			return dev_err_probe(dev, ret, "cannot watch power supplies\n");
++		ret = devm_add_action_or_reset(dev, mtk_usb_extcon_psy_unreg,
++					       &extcon->psy_nb);
++		if (ret)
++			return ret;
++	}
+ 
+ 	ret = devm_add_action_or_reset(dev, mtk_usb_extcon_audio_off, NULL);
+ 	if (ret)
+@@ -349,7 +361,8 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return ret;
+ 
+-	dev_info(dev, "role from typec port and charger type, bypass %d\n",
++	dev_info(dev, "role from %s, bypass %d\n",
++		 extcon->force_peripheral ? "rmx3630 force-peripheral" : "typec port and charger type",
+ 		 extcon->bypss_typec_sink);
+ 	queue_work(extcon->wq, &extcon->role_work);
+ 	return 0;
+diff --git a/mindone/modules/gz_tz_system/tee_client_api.h b/mindone/modules/gz_tz_system/tee_client_api.h
+deleted file mode 120000
+index 255332e40..000000000
+--- a/mindone/modules/gz_tz_system/tee_client_api.h
++++ /dev/null
+@@ -1 +0,0 @@
+-../include/drivers/tee/gpapi/public/client/tee_client_api.h
+\ No newline at end of file
+diff --git a/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_cfg_table.c b/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_cfg_table.c
+index b46d8148d..8175d2e2d 100755
+--- a/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_cfg_table.c
++++ b/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_cfg_table.c
+@@ -8,6 +8,7 @@
+ #include "mclk/mclk.h"
+ #include "regulator/regulator.h"
+ #include "gpio/gpio.h"
++#include "wl2868c_hw/wl2868c_hw.h"
+ 
+ #include "imgsensor_hw.h"
+ #include "imgsensor_cfg_table.h"
+@@ -15,7 +16,8 @@ enum IMGSENSOR_RETURN (*hw_open[IMGSENSOR_HW_ID_MAX_NUM])
+ 	(struct IMGSENSOR_HW_DEVICE **) = {
+ 	imgsensor_hw_mclk_open,
+ 	imgsensor_hw_regulator_open,
+-	imgsensor_hw_gpio_open
++	imgsensor_hw_gpio_open,
++	imgsensor_hw_wl2868c_open
+ };
+ 
+ struct IMGSENSOR_HW_CFG imgsensor_custom_config[] = {
+diff --git a/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_cfg_table.h b/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_cfg_table.h
+index 48aada7c5..2f5673857 100755
+--- a/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_cfg_table.h
++++ b/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_cfg_table.h
+@@ -35,6 +35,7 @@ enum IMGSENSOR_HW_PIN {
+ enum IMGSENSOR_HW_PIN_STATE {
+ 	IMGSENSOR_HW_PIN_STATE_LEVEL_0,
+ 	IMGSENSOR_HW_PIN_STATE_LEVEL_1000,
++	IMGSENSOR_HW_PIN_STATE_LEVEL_1050,
+ 	IMGSENSOR_HW_PIN_STATE_LEVEL_1100,
+ 	IMGSENSOR_HW_PIN_STATE_LEVEL_1200,
+ 	IMGSENSOR_HW_PIN_STATE_LEVEL_1210,
+@@ -69,6 +70,7 @@ enum IMGSENSOR_HW_PIN_STATE {
+ #define Vol_Low   IMGSENSOR_HW_PIN_STATE_LEVEL_0
+ #define Vol_High  IMGSENSOR_HW_PIN_STATE_LEVEL_HIGH
+ #define Vol_1000  IMGSENSOR_HW_PIN_STATE_LEVEL_1000
++#define Vol_1050  IMGSENSOR_HW_PIN_STATE_LEVEL_1050
+ #define Vol_1100  IMGSENSOR_HW_PIN_STATE_LEVEL_1100
+ #define Vol_1200  IMGSENSOR_HW_PIN_STATE_LEVEL_1200
+ #define Vol_1210  IMGSENSOR_HW_PIN_STATE_LEVEL_1210
+diff --git a/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_platform.h b/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_platform.h
+index d88e0a435..ec83eef70 100644
+--- a/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_platform.h
++++ b/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_platform.h
+@@ -10,6 +10,7 @@ enum IMGSENSOR_HW_ID {
+ 	IMGSENSOR_HW_ID_MCLK,
+ 	IMGSENSOR_HW_ID_REGULATOR,
+ 	IMGSENSOR_HW_ID_GPIO,
++	IMGSENSOR_HW_ID_WL2868C,
+ 	IMGSENSOR_HW_ID_MAX_NUM,
+ 	IMGSENSOR_HW_ID_NONE = -1
+ };
+diff --git a/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/regulator/regulator.c b/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/regulator/regulator.c
+index 4e15c6c9c..a840e3c39 100644
+--- a/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/regulator/regulator.c
++++ b/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/regulator/regulator.c
+@@ -9,6 +9,7 @@
+ static const int regulator_voltage[] = {
+ 	REGULATOR_VOLTAGE_0,
+ 	REGULATOR_VOLTAGE_1000,
++	REGULATOR_VOLTAGE_1050,
+ 	REGULATOR_VOLTAGE_1100,
+ 	REGULATOR_VOLTAGE_1200,
+ 	REGULATOR_VOLTAGE_1210,
+diff --git a/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/regulator/regulator.h b/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/regulator/regulator.h
+index 598f534df..2af54c81e 100644
+--- a/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/regulator/regulator.h
++++ b/mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/regulator/regulator.h
+@@ -17,6 +17,7 @@
+ enum REGULATOR_VOLTAGE {
+ 	REGULATOR_VOLTAGE_0    = 0,
+ 	REGULATOR_VOLTAGE_1000 = 1000000,
++	REGULATOR_VOLTAGE_1050 = 1050000,
+ 	REGULATOR_VOLTAGE_1100 = 1100000,
+ 	REGULATOR_VOLTAGE_1200 = 1200000,
+ 	REGULATOR_VOLTAGE_1210 = 1210000,
+diff --git a/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_hw.c b/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_hw.c
+index 15452dd1a..a19de5b21 100755
+--- a/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_hw.c
++++ b/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_hw.c
+@@ -39,7 +39,8 @@ char * const imgsensor_hw_pin_names[] = {
+ char * const imgsensor_hw_id_names[] = {
+ 	"mclk",
+ 	"regulator",
+-	"gpio"
++	"gpio",
++	"wl2868c"
+ };
+ char * const imgsensor_prj_names[] = {
+ 	"tb8781p2_64"
+diff --git a/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_pwr_seq.c b/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_pwr_seq.c
+index 7188ce37c..ebcafb518 100755
+--- a/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_pwr_seq.c
++++ b/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_pwr_seq.c
+@@ -11,6 +11,62 @@
+ 
+ /* Legacy design */
+ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
++#if defined(S5KJN1_MIPI_RAW_DOKI)
++	{
++		SENSOR_DRVNAME_S5KJN1_MIPI_RAW_DOKI,
++		{
++			{RST, Vol_Low, 1},
++			{DOVDD, Vol_1800, 1},
++			{DVDD, Vol_1050, 1},
++			{AVDD, Vol_2800, 5},
++			{AFVDD, Vol_2800, 3},
++			{RST, Vol_High, 2},
++			{SensorMCLK, Vol_High, 10}
++		},
++	},
++#endif
++#if defined(OV16A1Q_MIPI_RAW_DOKI)
++	{
++		SENSOR_DRVNAME_OV16A1Q_MIPI_RAW_DOKI,
++		{
++			{RST, Vol_Low, 3},
++			{AVDD, Vol_2800, 0},
++			{DOVDD, Vol_1800, 1},
++			{AVDD1, Vol_High, 2},
++			{DVDD, Vol_1200, 0},
++			{RST, Vol_High, 6},
++			{SensorMCLK, Vol_High, 3}
++		},
++	},
++#endif
++#if defined(OV02B1B_MIPI_MONO_DOKI)
++	{
++		SENSOR_DRVNAME_OV02B1B_MIPI_MONO_DOKI,
++		{
++			{RST, Vol_Low, 1},
++			{DOVDD, Vol_1800, 1},
++			{AVDD1, Vol_High, 1},
++			{AVDD, Vol_2800, 6},
++			{SensorMCLK, Vol_High, 5},
++			{RST, Vol_High, 10}
++		},
++	},
++#endif
++#if defined(SC201CS_MIPI_MONO_DOKI)
++	{
++		SENSOR_DRVNAME_SC201CS_MIPI_MONO_DOKI,
++		{
++			{RST, Vol_Low, 1},
++			{DOVDD, Vol_1800, 2},
++			{AVDD1, Vol_High, 1},
++			{AVDD, Vol_2800, 1},
++			{RST, Vol_High, 2},
++			{RST, Vol_Low, 2},
++			{RST, Vol_High, 1},
++			{SensorMCLK, Vol_High, 5},
++		},
++	},
++#endif
+ #if defined(HI1339_MIPI_RAW)
+ 		{
+ 			SENSOR_DRVNAME_HI1339_MIPI_RAW,
+diff --git a/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_sensor_list.c b/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_sensor_list.c
+index 9e156fc90..8cc238b5a 100755
+--- a/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_sensor_list.c
++++ b/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_sensor_list.c
+@@ -16,6 +16,18 @@
+  */
+ struct IMGSENSOR_SENSOR_LIST
+ 	gimgsensor_sensor_list[MAX_NUM_OF_SUPPORT_SENSOR] = {
++#if defined(S5KJN1_MIPI_RAW_DOKI)
++	{S5KJN1_SENSOR_ID_DOKI, SENSOR_DRVNAME_S5KJN1_MIPI_RAW_DOKI, S5KJN1_MIPI_RAW_DOKI_SensorInit},
++#endif
++#if defined(OV16A1Q_MIPI_RAW_DOKI)
++	{OV16A1Q_SENSOR_ID_DOKI, SENSOR_DRVNAME_OV16A1Q_MIPI_RAW_DOKI, OV16A1Q_MIPI_RAW_DOKI_SensorInit},
++#endif
++#if defined(OV02B1B_MIPI_MONO_DOKI)
++	{OV02B1B_SENSOR_ID_DOKI, SENSOR_DRVNAME_OV02B1B_MIPI_MONO_DOKI, OV02B1B_MIPI_MONO_DOKI_SensorInit},
++#endif
++#if defined(SC201CS_MIPI_MONO_DOKI)
++	{SC201CS_SENSOR_ID_DOKI, SENSOR_DRVNAME_SC201CS_MIPI_MONO_DOKI, SC201CS_MIPI_MONO_DOKI_SensorInit},
++#endif
+ //prize add by chenwenhui start
+ #if defined(S5KGM1ST_MIPI_RAW)
+ 	{S5KGM1ST_SENSOR_ID, SENSOR_DRVNAME_S5KGM1ST_MIPI_RAW,S5KGM1ST_MIPI_RAW_SensorInit},
+diff --git a/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_sensor_list.h b/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_sensor_list.h
+index f7a8d5d2a..7b50f9b56 100755
+--- a/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_sensor_list.h
++++ b/mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_sensor_list.h
+@@ -279,5 +279,11 @@ UINT32 OV08D10NIGHT_MIPI_RAW_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
+ UINT32 OV50H40_MIPI_RAW_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
+ extern struct IMGSENSOR_SENSOR_LIST gimgsensor_sensor_list[];
+ 
++
++UINT32 S5KJN1_MIPI_RAW_DOKI_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
++UINT32 OV16A1Q_MIPI_RAW_DOKI_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
++UINT32 OV02B1B_MIPI_MONO_DOKI_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
++UINT32 SC201CS_MIPI_MONO_DOKI_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
++
+ #endif
+ 
+diff --git a/mindone/modules/include/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h b/mindone/modules/include/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h
+index b5047bcc1..4fa6af021 100644
+--- a/mindone/modules/include/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h
++++ b/mindone/modules/include/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h
+@@ -815,4 +815,15 @@ void KD_IMGSENSOR_PROFILE_I2C(char *tag, int trans_num);
+ 
+ #define mDELAY(ms)     mdelay(ms)
+ #define uDELAY(us)       udelay(us)
++
++/* RMX3630 (realme 10 4G / doki) camera sensors */
++#define OV16A1Q_SENSOR_ID_DOKI                          0x1641
++#define SENSOR_DRVNAME_OV16A1Q_MIPI_RAW_DOKI            "ov16a1q_mipi_raw_doki"
++#define S5KJN1_SENSOR_ID_DOKI                           0x38E1
++#define SENSOR_DRVNAME_S5KJN1_MIPI_RAW_DOKI             "s5kjn1_mipi_raw_doki"
++#define OV02B1B_SENSOR_ID_DOKI                          0x002b
++#define SENSOR_DRVNAME_OV02B1B_MIPI_MONO_DOKI           "ov02b1b_mipi_mono_doki"
++#define SC201CS_SENSOR_ID_DOKI                          0xeb2c
++#define SENSOR_DRVNAME_SC201CS_MIPI_MONO_DOKI           "sc201cs_mipi_mono_doki"
++
+ #endif              /* _KD_IMGSENSOR_H */
+diff --git a/mindone/modules/include/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor_define.h b/mindone/modules/include/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor_define.h
+index e29068a9e..a0b96c1e5 100644
+--- a/mindone/modules/include/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor_define.h
++++ b/mindone/modules/include/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor_define.h
+@@ -301,6 +301,17 @@ enum ACDK_SENSOR_FEATURE_ENUM {
+ 	SENSOR_FEATURE_SET_SEAMLESS_EXTEND_FRAME_LENGTH,
+ 	SENSOR_FEATURE_SET_HDR_SHUTTER_FRAME_TIME,
+ 	SENSOR_FEATURE_SET_HDR_TRI_SHUTTER_FRAME_TIME,
++	SENSOR_FEATURE_GET_EEPROM_DATA = 0x8000,
++	SENSOR_FEATURE_SET_SENSOR_OTP,
++	SENSOR_FEATURE_CHECK_MODULE_ID,
++	SENSOR_FEATURE_GET_MODULE_SN,
++	SENSOR_FEATURE_GET_MODULE_INFO,
++	SENSOR_FEATURE_GET_SENSOR_OTP_ALL,
++	SENSOR_FEATURE_GET_EEPROM_COMDATA = 0x9000,
++	SENSOR_FEATURE_GET_EEPROM_STEREODATA,
++	SENSOR_FEATURE_GET_DISTORTIONPARAMS,
++	SENSOR_FEATURE_GET_HS_TRAIL,
++	SENSOR_FEATURE_DISABLE_INIT_INSENSORZOOM_SETTING = 0x9500,
+ 	SENSOR_FEATURE_MAX
+ };
+ 
+@@ -1558,4 +1569,6 @@ struct IMGSENSOR_AE_MULTI_SHUTTER {
+ 	MUINT32 shutter_num; /* How many shutter settings in this structure */
+ 	MUINT32 shutter[3];
+ };
++
++#define CAMERA_EEPPROM_COMDATA_LENGTH (64)
+ #endif              /* _KD_IMGSENSOR_DATA_H */
+diff --git a/mindone/modules/mt6789_mt6366/mt6789_mt6366.c b/mindone/modules/mt6789_mt6366/mt6789_mt6366.c
+index a1fd9d383..571bc3660 100755
+--- a/mindone/modules/mt6789_mt6366/mt6789_mt6366.c
++++ b/mindone/modules/mt6789_mt6366/mt6789_mt6366.c
+@@ -30,7 +30,7 @@
+ /* prize added by pengzhipeng, fs1599, 20221103-end */
+ 
+ /*add by anhengxuan for aw87xxx audio PA,20220402,start*/
+-#define CONFIG_SND_SOC_AW87XXX 1
++#include "sia81xx_pa.h"
+ #if IS_ENABLED(CONFIG_SND_SOC_AW87XXX) || IS_ENABLED(CONFIG_SND_SOC_AW87XXX_V2_13_0)
+ extern int aw87xxx_set_profile(int dev_index, char *profile);
+ static char *aw_profile[] = {"Music", "Off"};
+@@ -120,6 +120,8 @@ static int mt6789_mt6366_spk_amp_event(struct snd_soc_dapm_widget *w,
+ 	switch (event) {
+ 	case SND_SOC_DAPM_POST_PMU:
+ 		/* spk amp on control */
++		if (sia81xx_spk_set(true) == 0)
++			break;
+ /* prize added by pengzhipeng, fs1599, 20221103-start */
+ #if IS_ENABLED(CONFIG_SND_SOC_FS1599)
+ 		fsm_speaker_onn();
+@@ -146,6 +148,8 @@ static int mt6789_mt6366_spk_amp_event(struct snd_soc_dapm_widget *w,
+ 		break;
+ 	case SND_SOC_DAPM_PRE_PMD:
+ 		/* spk amp off control */
++		if (sia81xx_spk_set(false) == 0)
++			break;
+ /* prize added by pengzhipeng, fs1599, 20221103-start */
+ #if IS_ENABLED(CONFIG_SND_SOC_FS1599)
+ 		fsm_speaker_off();
+diff --git a/mindone/modules/pn553/pn553.c b/mindone/modules/pn553/pn553.c
+index a512347ca..d3bb116b5 100644
+--- a/mindone/modules/pn553/pn553.c
++++ b/mindone/modules/pn553/pn553.c
+@@ -535,6 +535,7 @@ static int nfc_i2c_probe(struct i2c_client *client)
+ 
+ 	nfc->misc.minor = MISC_DYNAMIC_MINOR;
+ 	nfc->misc.name = "nxp-nci";
++	of_property_read_string(client->dev.of_node, "dev-name", &nfc->misc.name);
+ 	nfc->misc.fops = &nfc_fops;
+ 	nfc->misc.parent = dev;
+ 	ret = misc_register(&nfc->misc);
+diff --git a/mindone/modules/rpmb_mtk/rpmb_mtk.c b/mindone/modules/rpmb_mtk/rpmb_mtk.c
+index 32b58ab75..98f67887b 100644
+--- a/mindone/modules/rpmb_mtk/rpmb_mtk.c
++++ b/mindone/modules/rpmb_mtk/rpmb_mtk.c
+@@ -177,6 +177,38 @@ struct mtk_rpmb_mmc_ioc_cmd {
+ extern void ufs_mtk_rpmb_get_geometry(u16 *out_capacity, u16 *out_reliable_wr_count);
+ extern int ufs_mtk_rpmb_xfer(u8 *req, unsigned int req_len, u8 *resp, unsigned int resp_len);
+ 
++static int rpmb_ufs_cmd_req(struct rpmb_data *data)
++{
++	unsigned int req_len, resp_len;
++	u8 *req_buf, *resp_buf;
++	int ret;
++
++	if (!data || !data->icmd.frames || !data->ocmd.frames ||
++	    !data->icmd.nframes || !data->ocmd.nframes)
++		return -EINVAL;
++
++	req_len = data->icmd.nframes * sizeof(struct rpmb_frame);
++	resp_len = data->ocmd.nframes * sizeof(struct rpmb_frame);
++
++	req_buf = kmalloc(req_len, GFP_KERNEL);
++	if (!req_buf)
++		return -ENOMEM;
++	resp_buf = kmalloc(resp_len, GFP_KERNEL);
++	if (!resp_buf) {
++		kfree(req_buf);
++		return -ENOMEM;
++	}
++
++	memcpy(req_buf, data->icmd.frames, req_len);
++	ret = ufs_mtk_rpmb_xfer(req_buf, req_len, resp_buf, resp_len);
++	if (!ret)
++		memcpy(data->ocmd.frames, resp_buf, resp_len);
++
++	kfree(resp_buf);
++	kfree(req_buf);
++	return ret;
++}
++
+ static long rpmb_ioctl_get_reliable_wr_count(unsigned long arg)
+ {
+ 	struct rpmb_reliable_wr_info info;
+@@ -634,7 +666,7 @@ static int rpmb_req_get_wc_ufs(u8 *keybytes, u32 *wc, u8 *frame)
+ 		#ifdef __RPMB_KERNEL_NL_SUPPORT
+ 		ret = nl_rpmb_cmd_req(&rpmbdata);
+ 		#else
+-		ret = rpmb_cmd_req(rawdev_ufs_rpmb, &rpmbdata);
++		ret = rpmb_ufs_cmd_req(&rpmbdata);
+ 		#endif
+ 
+ 		if (ret) {
+@@ -753,7 +785,7 @@ static int rpmb_req_read_data_ufs(u8 *frame, u32 blk_cnt)
+ 	#ifdef __RPMB_KERNEL_NL_SUPPORT
+ 	ret = nl_rpmb_cmd_req(&rpmbdata);
+ 	#else
+-	ret = rpmb_cmd_req(rawdev_ufs_rpmb, &rpmbdata);
++	ret = rpmb_ufs_cmd_req(&rpmbdata);
+ 	#endif
+ 
+ 	if (ret)
+@@ -820,7 +852,7 @@ static int rpmb_req_write_data_ufs(u8 *frame, u32 blk_cnt)
+ 	#ifdef __RPMB_KERNEL_NL_SUPPORT
+ 	ret = nl_rpmb_cmd_req(&rpmbdata);
+ 	#else
+-	ret = rpmb_cmd_req(rawdev_ufs_rpmb, &rpmbdata);
++	ret = rpmb_ufs_cmd_req(&rpmbdata);
+ 	#endif
+ 
+ 	if (ret)
+@@ -870,7 +902,7 @@ int rpmb_req_program_key_ufs(u8 *frame, u32 blk_cnt)
+ 	data.icmd.nframes = 1;
+ 	data.icmd.frames = (struct rpmb_frame *)frame;
+ 
+-	ret = rpmb_cmd_req(rawdev_ufs_rpmb, &data);
++	ret = rpmb_ufs_cmd_req(&data);
+ 
+ 	if (ret)
+ 		MSG(ERR, "%s: rpmb_cmd_req IO error, ret %d (0x%x)\n",
+@@ -1072,7 +1104,7 @@ static int rpmb_req_ioctl_write_data_ufs(struct rpmb_ioc_param *param)
+ 		#ifdef __RPMB_KERNEL_NL_SUPPORT
+ 		ret = nl_rpmb_cmd_req(&rpmbdata);
+ 		#else
+-		ret = rpmb_cmd_req(rawdev_ufs_rpmb, &rpmbdata);
++		ret = rpmb_ufs_cmd_req(&rpmbdata);
+ 		#endif
+ 
+ 		if (ret) {
+@@ -1246,7 +1278,7 @@ static int rpmb_req_ioctl_read_data_ufs(struct rpmb_ioc_param *param)
+ 		#ifdef __RPMB_KERNEL_NL_SUPPORT
+ 		ret = nl_rpmb_cmd_req(&rpmbdata);
+ 		#else
+-		ret = rpmb_cmd_req(rawdev_ufs_rpmb, &rpmbdata);
++		ret = rpmb_ufs_cmd_req(&rpmbdata);
+ 		#endif
+ 
+ 		if (ret) {
+@@ -1459,7 +1491,7 @@ static enum mc_result rpmb_gp_open_session(void)
+ 	MSG(INFO, "%s start\n", __func__);
+ 
+ 	do {
+-		msleep(2000);
++		msleep(500);
+ 
+ 		/* open device */
+ 		mc_ret = mc_open_device(rpmb_gp_devid);
+@@ -1530,9 +1562,9 @@ static enum mc_result rpmb_gp_open_session(void)
+ 		else
+ 			break;
+ 
+-	} while (cnt < 60);
++	} while (cnt < 120);
+ 
+-	if (cnt >= 60)
++	if (cnt >= 120)
+ 		MSG(ERR, "%s, open session failed!!!\n", __func__);
+ 
+ 
+diff --git a/mindone/modules/scp/scp_helper.c b/mindone/modules/scp/scp_helper.c
+index 51c9f1ab7..897fda613 100644
+--- a/mindone/modules/scp/scp_helper.c
++++ b/mindone/modules/scp/scp_helper.c
+@@ -2333,6 +2333,8 @@ static bool scp_ipi_table_init(struct mtk_mbox_device *scp_mboxdev, struct platf
+ 	return true;
+ }
+ 
++static bool scp_device_probed;
++
+ static int scp_device_probe(struct platform_device *pdev)
+ {
+ 	int ret = 0, i = 0;
+@@ -2579,6 +2581,7 @@ static int scp_device_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return ret;
+ 
++	scp_device_probed = true;
+ 	return ret;
+ }
+ 
+@@ -2732,7 +2735,7 @@ static int __init scp_init(void)
+ 		goto err;
+ 	}
+ 
+-	if(scpreg.sram == 0) {
++	if (!scp_device_probed || scpreg.sram == 0) {
+ 		pr_notice("[SCP] skip the scp probe\n");
+ 		goto err;
+ 	}

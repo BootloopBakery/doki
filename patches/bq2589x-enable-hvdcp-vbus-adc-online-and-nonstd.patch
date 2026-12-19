@@ -1,0 +1,77 @@
+--- a/modules/bq2589x_charger/bq2589x_charger.c
++++ b/modules/bq2589x_charger/bq2589x_charger.c
+@@ -232,6 +232,7 @@
+ 			break;
+ 		case VBUS_TYPE_DCP:
+ 		case VBUS_TYPE_HVDCP:
++		case VBUS_TYPE_NON_STD:
+ 			psy_type = POWER_SUPPLY_TYPE_USB_DCP;
+ 			usb_type = POWER_SUPPLY_USB_TYPE_DCP;
+ 			break;
+@@ -421,6 +422,18 @@
+ 	return 0;
+ }
+ 
++static int bq_op_get_vbus_adc(struct charger_device *chg_dev, u32 *vbus)
++{
++	struct bq2589x_chg *bq = dev_get_drvdata(&chg_dev->dev);
++	u8 reg = 0;
++	int ret = bq_read_byte(bq, BQ2589X_REG_11, &reg);
++
++	if (ret)
++		return ret;
++	*vbus = (reg & BIT(7)) ? (2600 + (u32)(reg & 0x7f) * 100) * 1000 : 0;
++	return 0;
++}
++
+ static int bq_op_event(struct charger_device *chg_dev, u32 event, u32 args)
+ {
+ 	struct bq2589x_chg *bq = dev_get_drvdata(&chg_dev->dev);
+@@ -452,6 +465,7 @@
+ 	.is_safety_timer_enabled = bq_op_is_safety_timer_enabled,
+ 	.enable_otg = bq_op_enable_otg,
+ 	.set_boost_current_limit = bq_op_set_boost_ilim,
++	.get_vbus_adc = bq_op_get_vbus_adc,
+ 	.dump_registers = bq_op_dump_registers,
+ 	.event = bq_op_event,
+ };
+@@ -549,6 +563,16 @@
+ 	struct bq2589x_chg *bq = power_supply_get_drvdata(psy);
+ 
+ 	switch (psp) {
++	case POWER_SUPPLY_PROP_ONLINE:
++		if (val->intval) {
++			/* Trigger BC1.2/HVDCP re-detection on VBUS attach */
++			bq_update_bits(bq, BQ2589X_REG_02, BIT(1), BIT(1));
++			mod_delayed_work(system_wq, &bq->irq_work,
++					 msecs_to_jiffies(250));
++		} else {
++			bq_update_status(bq);
++		}
++		return 0;
+ 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+ 		return bq_set_iinlim_ua(bq, (u32)max(val->intval, 100000));
+ 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
+@@ -563,7 +587,8 @@
+ static int bq_psy_is_writeable(struct power_supply *psy,
+ 			       enum power_supply_property psp)
+ {
+-	return psp == POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT ||
++	return psp == POWER_SUPPLY_PROP_ONLINE ||
++	       psp == POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT ||
+ 	       psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT ||
+ 	       psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE;
+ }
+@@ -603,8 +628,10 @@
+ 	/* Disable ILIM pin clamp & disable HW WDT auto-reset until framework kicks */
+ 	bq_update_bits(bq, BQ2589X_REG_00, BIT(6), 0);
+ 	bq_update_bits(bq, BQ2589X_REG_07, 0x30, 0x00);
+-	/* Enable 1Hz continuous ADC for VBUS/VBAT readback + auto DPDM */
+-	bq_update_bits(bq, BQ2589X_REG_02, BIT(6) | BIT(0), BIT(6) | BIT(0));
++	/* Enable 1Hz continuous ADC, 9V HVDCP/MaxCharge handshake, and auto DPDM */
++	bq_update_bits(bq, BQ2589X_REG_02,
++		       BIT(6) | BIT(3) | BIT(2) | BIT(0),
++		       BIT(6) | BIT(3) | BIT(2) | BIT(0));
+ 	bq_set_mivr_uv(bq, vlim * 1000);
+ 	bq_set_iterm_ua(bq, iterm * 1000);
+ 

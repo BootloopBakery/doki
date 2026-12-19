@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+*.pk8
+*.pem
+!*.x509.pem
+*.gpg
+*.key
+*.jks
+*.p12
+*.keystore
+*.zip
+*.img
+*.apk
+*.idsig
+*.log
+.env

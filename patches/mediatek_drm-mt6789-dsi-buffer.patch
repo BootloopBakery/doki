@@ -1,0 +1,11 @@
+--- a/modules/mediatek_drm_v2/platform/mtk_drm_6789.c
++++ b/modules/mediatek_drm_v2/platform/mtk_drm_6789.c
+@@ -161,7 +161,7 @@
+ 	.support_shadow = false,
+ 	.need_bypass_shadow = true,
+ 	.need_wait_fifo = true,
+-	.dsi_buffer = false,
++	.dsi_buffer = true,
+ 	.dsi_new_trail = false,
+ 	.max_vfp = 0x7ffe,
+ 	.mmclk_by_datarate = mtk_dsi_set_mmclk_by_datarate_V2,

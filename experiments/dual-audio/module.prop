@@ -1,0 +1,6 @@
+id=doki_dual_audio
+name=Doki dual output (experimental)
+version=1.1-test
+versionCode=2
+author=Doki
+description=RMX3630 test. Uses the earpiece at 0 dB and attenuates the bottom speaker by 12 dB on speaker playback. The top may still sound faint. Can also affect alerts and speakerphone.

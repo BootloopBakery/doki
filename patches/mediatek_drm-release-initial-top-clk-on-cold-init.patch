@@ -1,0 +1,37 @@
+--- a/modules/mediatek_drm_v2/mtk_drm_drv.c
++++ b/modules/mediatek_drm_v2/mtk_drm_drv.c
+@@ -4286,14 +4286,32 @@
+ static void mtk_drm_first_enable(struct drm_device *drm)
+ {
+ 	struct drm_crtc *crtc;
++	bool any_lk_enabled = false;
+ 
+ 	drm_for_each_crtc(crtc, drm) {
+-		if (mtk_drm_is_enable_from_lk(crtc))
++		if (mtk_drm_is_enable_from_lk(crtc)) {
+ 			mtk_drm_crtc_first_enable(crtc);
+-		else
++			any_lk_enabled = true;
++		} else {
+ 			mtk_drm_crtc_init_para(crtc);
++		}
+ 		lcm_fps_ctx_init(crtc);
+ 	}
++
++	/*
++	 * mtk_drm_get_top_clk() acquires an initial +1 ref on mmsys_dev and
++	 * top_clk[] (mm_disp_26m_ck, mm_apb_bus, mm_disp_mutex0) to match an
++	 * active LK display, relying on mtk_drm_crtc_first_enable() to drop
++	 * it. On cold init (no LK handoff), release that initial ref here so
++	 * screen-off drops enable_count to 0 and resume from PM_SUSPEND_MEM
++	 * re-ungates mm_disp_mutex0/mm_apb_bus in hardware.
++	 */
++	if (!any_lk_enabled &&
++	    disp_helper_get_stage() == DISP_HELPER_STAGE_NORMAL) {
++		DDPMSG("%s: cold init, releasing initial top_clk ref\n",
++		       __func__);
++		mtk_drm_top_clk_disable_unprepare(drm);
++	}
+ }
+ 
+ bool mtk_drm_session_mode_is_decouple_mode(struct drm_device *dev)

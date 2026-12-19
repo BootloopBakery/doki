@@ -1,0 +1,21 @@
+--- a/common/mindone/modules/regulator_vibrator/regulator_vibrator.c
++++ b/common/mindone/modules/regulator_vibrator/regulator_vibrator.c
+@@ -254,6 +254,10 @@ static int vib_probe(struct platform_device *pdev)
+ 		return ret;
+ 	}
+ 
++	ret = sysfs_create_group(&vibr->vibr_cdev.dev->kobj, &vibr_group);
++	if (ret)
++		dev_warn(dev, "failed to create vibrator sysfs group: %d\n", ret);
++
+ 	vibr->oc_handle.notifier_call = regulator_oc_event;
+ 	devm_regulator_register_notifier(vibr->reg, &vibr->oc_handle);
+ 
+@@ -267,6 +271,7 @@ static void vib_remove(struct platform_device *pdev)
+ {
+ 	struct reg_vibr *vibr = platform_get_drvdata(pdev);
+ 
++	sysfs_remove_group(&vibr->vibr_cdev.dev->kobj, &vibr_group);
+ 	hrtimer_cancel(&vibr->timer);
+ 	cancel_work_sync(&vibr->vibr_work);
+ 	vibr_disable(vibr);

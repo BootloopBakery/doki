@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * realme 10 4G (RMX3630 / RE8DDCL1 / 2269C-E, MediaTek MT6789 Helio G99)
+ * Linux 6.18 GKI base device tree (boot-to-ADB + earlyfb console milestone).
+ */
+/dts-v1/;
+
+#include "mt6789.dtsi"
+
+/ {
+	model = "realme 10 4G (RMX3630 / MT6789)";
+	compatible = "realme,rmx3630", "mediatek,MT6789";
+
+	debug-kinfo {
+		status = "disabled";
+	};
+
+	aliases {
+		i2c0 = "/soc/i2c@11e00000";
+		i2c1 = "/soc/i2c@11e01000";
+		i2c2 = "/soc/i2c@11eb0000";
+		i2c3 = "/soc/i2c@11015000";
+		i2c4 = "/soc/i2c@11eb1000";
+		i2c5 = "/soc/i2c@11017000";
+		i2c6 = "/soc/i2c@1101a000";
+		i2c7 = "/soc/i2c@11f00000";
+		i2c8 = "/soc/i2c@11eb2000";
+		i2c9 = "/soc/i2c@11eb3000";
+		ovl0 = "/soc/disp_ovl0@14005000";
+		ovl3 = "/soc/disp_ovl0_2l@14006000";
+		rdma0 = "/soc/disp_rdma0@14007000";
+		wdma0 = "/soc/disp_wdma0@14014000";
+		dsi0 = "/soc/dsi@14013000";
+		color0 = "/soc/disp_color0@14009000";
+		ccorr0 = "/soc/disp_ccorr0@1400b000";
+		aal0 = "/soc/disp_aal0@1400c000";
+		gamma0 = "/soc/disp_gamma0@1400d000";
+		dither0 = "/soc/disp_dither0@1400f000";
+		postmask0 = "/soc/disp_postmask0@1400e000";
+		dsc0 = "/soc/disp_dsc_wrap0@14012000";
+	};
+
+	chosen: chosen {
+		bootargs = "console=tty0 root=/dev/ram loglevel=8 8250.nr_uarts=4 androidboot.hardware=mt6789 swiotlb=noforce log_buf_len=2m firmware_class.path=/vendor/firmware clk_ignore_unused pd_ignore_unused";
+		atag,videolfb-fb_base_l = <0x7e605000>;
+		atag,videolfb-fb_base_h = <0x00>;
+		atag,videolfb-islcmfound = <0x01>;
+		atag,videolfb-islcm_inited = <0x00>;
+		atag,videolfb-fps = <0x1770>;
+		atag,videolfb-vramSize = <0x1be0000>;
+		atag,videolfb-lcmname = "oplus2269C_samsung_ams643ag01_1080p_dsi_cmd_drv";
+		kaslr-seed = <0x00 0x00>;
+	};
+
+	memory {
+		device_type = "memory";
+		reg = <0x00 0x40000000 0x00 0x40000000>;
+	};
+
+	reserved_memory: reserved-memory {
+		#address-cells = <0x02>;
+		#size-cells = <0x02>;
+		ranges;
+	};
+
+	eta6965_chg: dummy-charger {
+		status = "disabled";
+	};
+};
+
+/* RMX3630 uses UFS (not eMMC) */
+&ufshci {
+	status = "okay";
+};
+
+&mmc0 {
+	status = "disabled";
+};
+
+&ufs_vcore {
+	status = "disabled";
+};
+
+/* Force USB peripheral (ADB gadget) without MindOne eta6965/rt1715 TCPC */
+&extcon_usb {
+	/delete-property/ charger;
+	rmx3630,force-peripheral;
+	status = "okay";
+
+	port {
+		/delete-node/ endpoint@1;
+	};
+};
+
+&usb {
+	status = "okay";
+};
+
+&u2phy0 {
+	status = "okay";
+};

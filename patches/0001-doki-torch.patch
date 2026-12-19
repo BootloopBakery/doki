@@ -1,0 +1,140 @@
+From 1bc5db060c770c8c197c9005904546758eba64d8 Mon Sep 17 00:00:00 2001
+From: RMX3630 Bringup <rmx3630@local>
+Date: Fri, 18 Dec 2026 18:11:21 +0300
+Subject: [PATCH] doki: Implement six-level AW36518 torch control
+
+Adapt XagaForge/android_device_xiaomi_mt6895-common 783c64e to the AW36518 brightness mapping. Use the actual I2C LED node so cameraserver can access the labelled file without granting access to the shared LED class directory.
+---
+ camera/Android.bp                  |  8 ++++
+ camera/CameraProviderExtension.cpp | 61 ++++++++++++++++++++++++++++++
+ device.mk                          |  2 +
+ rootdir/etc/init/hw/init.mt6789.rc |  4 ++
+ sepolicy/vendor/genfs_contexts     |  1 +
+ 5 files changed, 76 insertions(+)
+ create mode 100644 camera/Android.bp
+ create mode 100644 camera/CameraProviderExtension.cpp
+
+diff --git a/camera/Android.bp b/camera/Android.bp
+new file mode 100644
+index 0000000..618ebd8
+--- /dev/null
++++ b/camera/Android.bp
+@@ -0,0 +1,8 @@
++// Copyright (C) 2026 The LibreMobileOS Foundation
++// SPDX-License-Identifier: Apache-2.0
++
++cc_library_static {
++    name: "libcameraservice_extension.doki",
++    srcs: ["CameraProviderExtension.cpp"],
++    include_dirs: ["frameworks/av/services/camera/libcameraservice/common"],
++}
+diff --git a/camera/CameraProviderExtension.cpp b/camera/CameraProviderExtension.cpp
+new file mode 100644
+index 0000000..819fe8a
+--- /dev/null
++++ b/camera/CameraProviderExtension.cpp
+@@ -0,0 +1,61 @@
++/*
++ * Copyright (C) 2026 The LibreMobileOS Foundation
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Adapted from XagaForge/android_device_xiaomi_mt6895-common 783c64e.
++ * The doki AW36518 LED class maps nonzero brightness to levels 1..6.
++ */
++#include "CameraProviderExtension.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <fcntl.h>
++#include <unistd.h>
++
++namespace {
++constexpr char kBrightness[] = "/sys/devices/platform/soc/11017000.i2c/i2c-5/5-0063/leds/flashlight/brightness";
++constexpr int32_t kMax = 6;
++constexpr int32_t kDefault = 3;
++constexpr int32_t kRange = 255;
++}
++
++bool supportsTorchStrengthControlExt() {
++    return access(kBrightness, R_OK | W_OK) == 0;
++}
++
++int32_t getTorchDefaultStrengthLevelExt() {
++    return supportsTorchStrengthControlExt() ? kDefault : 1;
++}
++
++int32_t getTorchMaxStrengthLevelExt() {
++    return supportsTorchStrengthControlExt() ? kMax : 1;
++}
++
++int32_t getTorchStrengthLevelExt() {
++    int value = 0;
++    FILE* fp = fopen(kBrightness, "re");
++    if (fp) {
++        if (fscanf(fp, "%d", &value) != 1) value = 0;
++        fclose(fp);
++    }
++    if (value <= 0 || value > kRange) return getTorchDefaultStrengthLevelExt();
++    return std::max(1, value * kMax / kRange);
++}
++
++void setTorchStrengthLevelExt(int32_t level, bool enabled) {
++    if (enabled && (level < 1 || level > kMax)) return;
++    // Round up to invert the driver's truncating division. Zero is off.
++    const int value = enabled ? (level * kRange + kMax - 1) / kMax : 0;
++    int fd = TEMP_FAILURE_RETRY(open(kBrightness, O_WRONLY | O_CLOEXEC));
++    if (fd < 0) return;
++    char data[8];
++    const int len = snprintf(data, sizeof(data), "%d\n", value);
++    if (TEMP_FAILURE_RETRY(write(fd, data, len)) != len)
++        fprintf(stderr, "Failed to write AW36518 torch brightness\n");
++    close(fd);
++}
++
++std::vector<std::pair<std::string, uint8_t>> getCaptureRequestU8OverridesExt(
++        const std::string&, const std::string&) {
++    return {};
++}
+diff --git a/device.mk b/device.mk
+index d1c52ec..822502d 100644
+--- a/device.mk
++++ b/device.mk
+@@ -126,6 +126,8 @@ PRODUCT_PACKAGES += \
+     android.hardware.boot-service.default_recovery:64
+ 
+ # Camera
++$(call soong_config_set,libcameraservice,ext_lib,//$(LOCAL_PATH):libcameraservice_extension.doki)
++
+ PRODUCT_PACKAGES += \
+     android.hardware.camera.common@1.0.vendor:64 \
+     android.hardware.camera.device@3.6.vendor:64 \
+diff --git a/rootdir/etc/init/hw/init.mt6789.rc b/rootdir/etc/init/hw/init.mt6789.rc
+index ce95801..053e124 100644
+--- a/rootdir/etc/init/hw/init.mt6789.rc
++++ b/rootdir/etc/init/hw/init.mt6789.rc
+@@ -306,6 +306,10 @@ on post-fs-data
+ # End of adding by MTK drivers
+ # -----------------------
+ on boot
++    # AW36518 LED class used by the camera service for torch strength
++    chown cameraserver camera /sys/class/leds/flashlight/brightness
++    chmod 0600 /sys/class/leds/flashlight/brightness
++
+     # start EAS+
+     write /sys/devices/system/cpu/eas/enable 1
+     
+diff --git a/sepolicy/vendor/genfs_contexts b/sepolicy/vendor/genfs_contexts
+index b6b0815..19d50b8 100644
+--- a/sepolicy/vendor/genfs_contexts
++++ b/sepolicy/vendor/genfs_contexts
+@@ -130,6 +130,7 @@ genfscon sysfs /devices/virtual/hf_manager/hf_manager/sar_cali/wakeup
+ # Memory
+ 
+ # Torch
++genfscon sysfs /devices/platform/soc/11017000.i2c/i2c-5/5-0063/leds/flashlight/brightness              u:object_r:sysfs_torch_file:s0
+ genfscon sysfs /devices/virtual/sub_torch/sub_torch/sub_torch_level                                 u:object_r:sysfs_sub_torch_file:s0
+ genfscon sysfs /devices/virtual/torch/torch/torch_level                                             u:object_r:sysfs_torch_file:s0
+ genfscon sysfs /devices/virtual/wide_torch/wide_torch/wide_torch_level                              u:object_r:sysfs_wide_torch_file:s0
+-- 
+2.56.1
+

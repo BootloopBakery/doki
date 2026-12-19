@@ -1,0 +1,11 @@
+--- a/modules/mediatek_drm_v2/mtk_drm_crtc.c
++++ b/modules/mediatek_drm_v2/mtk_drm_crtc.c
+@@ -3857,7 +3857,7 @@
+ 				for (li = 0; li < mc->layer_nr; li++)
+ 					if (mc->planes[li].base.state && mc->planes[li].base.state->fb)
+ 						fbn++;
+-				pr_notice("MINDONE-EMPTY: commit pid=%d comm=%s lye=%u pf=%u planes_fb=%d/%u active=%d | last LR: %ums ago pid=%d layers=%d hrt_idx=%u calls=%lu\n",
++				pr_debug("MINDONE-EMPTY: commit pid=%d comm=%s lye=%u pf=%u planes_fb=%d/%u active=%d | last LR: %ums ago pid=%d layers=%d hrt_idx=%u calls=%lu\n",
+ 					task_pid_nr(current), current->comm, prop_lye_idx,
+ 					crtc_state->prop_val[CRTC_PROP_PRES_FENCE_IDX], fbn, mc->layer_nr,
+ 					crtc->state->active,

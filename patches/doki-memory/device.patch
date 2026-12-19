@@ -1,0 +1,200 @@
+--- a/device.mk
++++ b/device.mk
+@@ -156,7 +156,10 @@
+     system/core/libprocessgroup/profiles/cgroups.json:$(TARGET_COPY_OUT_VENDOR)/etc/cgroups.json \
+     system/core/libprocessgroup/profiles/task_profiles.json:$(TARGET_COPY_OUT_VENDOR)/etc/task_profiles.json
+ 
+-# Dalvik configs
++# Use lower ART heap targets on the smaller RAM variants before zygote starts.
++$(call soong_config_set,libinit,vendor_init_lib,//$(LOCAL_PATH):libinit_doki)
++
++# 8 GiB and fallback defaults
+ PRODUCT_VENDOR_PROPERTIES += \
+     dalvik.vm.heapstartsize=24m \
+     dalvik.vm.heapgrowthlimit=256m \
+diff --git a/init/Android.bp b/init/Android.bp
+new file mode 100644
+index 0000000..976cb3b
+--- /dev/null
++++ b/init/Android.bp
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: Apache-2.0
++
++cc_library_static {
++    name: "libinit_doki",
++    recovery_available: true,
++    srcs: ["init_doki.cpp"],
++    shared_libs: ["libbase"],
++    cflags: ["-Wall", "-Wextra", "-Werror"],
++}
+diff --git a/init/init_doki.cpp b/init/init_doki.cpp
+new file mode 100644
+index 0000000..1f48802
+--- /dev/null
++++ b/init/init_doki.cpp
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: Apache-2.0
++
++#include <sys/sysinfo.h>
++
++#include <string>
++
++#include <android-base/logging.h>
++
++#include "memory_profile.h"
++
++// init calls vendor_load_properties before the property service socket exists.
++// This branch defines the synchronous setter in system/core/init/property_service.cpp.
++namespace android::init {
++uint32_t InitPropertySet(const std::string& name, const std::string& value);
++}
++
++void vendor_load_properties() {
++    struct sysinfo info {};
++    if (sysinfo(&info) != 0) {
++        PLOG(WARNING) << "doki: cannot determine RAM, keeping build defaults";
++        return;
++    }
++    const uint64_t ram = static_cast<uint64_t>(info.totalram) * info.mem_unit;
++    const auto* profile = doki::selectHeapProfile(ram);
++    LOG(INFO) << "doki: " << (ram >> 20) << " MiB usable RAM, ART heap start "
++              << (profile ? profile->start_size : "from build defaults");
++    if (!profile) return;
++
++    // Keep the 256m growth limit and 512m large heap on every variant.
++    using android::init::InitPropertySet;
++    InitPropertySet("dalvik.vm.heapstartsize", profile->start_size);
++    InitPropertySet("dalvik.vm.heaptargetutilization", profile->target_utilization);
++    InitPropertySet("dalvik.vm.heapmaxfree", profile->max_free);
++    InitPropertySet("dalvik.vm.usap_pool_size_max", "2");
++}
+diff --git a/init/memory_profile.h b/init/memory_profile.h
+new file mode 100644
+index 0000000..58a5111
+--- /dev/null
++++ b/init/memory_profile.h
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: Apache-2.0
++#pragma once
++
++#include <stdint.h>
++
++namespace doki {
++
++struct HeapProfile {
++    const char* start_size;
++    const char* target_utilization;
++    const char* max_free;
++};
++
++// Mirrors the heap and USAP settings from frameworks/native/build/
++// phone-xhdpi-{4096,6144}-dalvik-heap.mk. sysinfo excludes reserved memory.
++// Use midpoints between capacities and leave the 8 GiB build defaults intact.
++inline constexpr HeapProfile kFourGiB{"12m", "0.6", "16m"};
++inline constexpr HeapProfile kSixGiB{"16m", "0.5", "32m"};
++
++constexpr const HeapProfile* selectHeapProfile(uint64_t bytes) {
++    constexpr uint64_t GiB = 1ULL << 30;
++    if (bytes < 2 * GiB || bytes >= 7 * GiB) return nullptr;
++    return bytes < 5 * GiB ? &kFourGiB : &kSixGiB;
++}
++
++}  // namespace doki
+diff --git a/init/tests/memory_profiles.cpp b/init/tests/memory_profiles.cpp
+new file mode 100644
+index 0000000..89989ba
+--- /dev/null
++++ b/init/tests/memory_profiles.cpp
+@@ -0,0 +1,70 @@
++// SPDX-License-Identifier: Apache-2.0
++// Host test for the production hook. Link with -Wl,--wrap=sysinfo.
++#include <sys/sysinfo.h>
++
++#include <cassert>
++#include <cstdint>
++#include <iostream>
++#include <map>
++#include <string>
++
++void vendor_load_properties();
++
++using Properties = std::map<std::string, std::string>;
++static Properties writes;
++static uint64_t bytes;
++static unsigned int unit;
++static bool fail;
++
++extern "C" int __wrap_sysinfo(struct sysinfo* info) {
++    if (fail) return -1;
++    info->mem_unit = unit;
++    info->totalram = bytes / unit;
++    return 0;
++}
++
++namespace android::init {
++uint32_t InitPropertySet(const std::string& name, const std::string& value) {
++    assert(writes.emplace(name, value).second);
++    return 0;
++}
++}  // namespace android::init
++
++static void check(uint64_t total, const Properties& expected, unsigned int memUnit = 1) {
++    writes.clear();
++    bytes = total;
++    unit = memUnit;
++    vendor_load_properties();
++    assert(writes == expected);
++}
++
++int main() {
++    constexpr uint64_t GiB = 1ULL << 30;
++    const Properties small = {{"dalvik.vm.heapstartsize", "12m"},
++                              {"dalvik.vm.heapmaxfree", "16m"},
++                              {"dalvik.vm.heaptargetutilization", "0.6"},
++                              {"dalvik.vm.usap_pool_size_max", "2"}};
++    const Properties medium = {{"dalvik.vm.heapstartsize", "16m"},
++                               {"dalvik.vm.heapmaxfree", "32m"},
++                               {"dalvik.vm.heaptargetutilization", "0.5"},
++                               {"dalvik.vm.usap_pool_size_max", "2"}};
++
++    check(0, {});
++    check(1 * GiB, {});
++    check(4 * GiB, small);
++    check(5 * GiB - 1, small);
++    check(5 * GiB, medium);
++    check(6 * GiB, medium);
++    check(7 * GiB - 1, medium);
++    check(7 * GiB, {});
++    check(8 * GiB, {});
++    check(7840796ULL * 1024, {});  // 8 GiB RMX3630 with reserved memory
++    for (unsigned int memUnit : {1U, 4096U}) {
++        check((4 * GiB) - (768ULL << 20), small, memUnit);
++        check((6 * GiB) - (768ULL << 20), medium, memUnit);
++        check((8 * GiB) - (768ULL << 20), {}, memUnit);
++    }
++    fail = true;
++    check(4 * GiB, {});
++    std::cout << "RAM profile checks passed\n";
++}
+diff --git a/init/tests/run.sh b/init/tests/run.sh
+new file mode 100755
+index 0000000..f1c9bec
+--- /dev/null
++++ b/init/tests/run.sh
+@@ -0,0 +1,16 @@
++#!/bin/sh
++# SPDX-License-Identifier: Apache-2.0
++set -eu
++cd "$(dirname "$0")"
++tmp=$(mktemp -d)
++trap 'rm -r "$tmp"' EXIT
++mkdir "$tmp/android-base"
++# Replace only the Android logging macros for a Linux host build.
++cat > "$tmp/android-base/logging.h" <<'HEADER'
++#include <iostream>
++#define LOG(level) std::cerr << "\n"
++#define PLOG(level) LOG(level)
++HEADER
++"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -I"$tmp" \
++    ../init_doki.cpp memory_profiles.cpp -Wl,--wrap=sysinfo -o "$tmp/profiles"
++"$tmp/profiles"

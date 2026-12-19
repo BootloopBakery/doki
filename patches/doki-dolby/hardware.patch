@@ -1,0 +1,14 @@
+diff --git a/dolby/Android.bp b/dolby/Android.bp
+index dbfdf67..33350c4 100644
+--- a/dolby/Android.bp
++++ b/dolby/Android.bp
+@@ -6,6 +6,9 @@
+ // SPDX-License-Identifier: Apache-2.0
+ //
+ 
++// Keep the bundled app and its permission XMLs private when using LunarisDolby.
++soong_namespace {}
++
+ android_app {
+     name: "XiaomiDolby",
+ 

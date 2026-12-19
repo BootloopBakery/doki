@@ -1,0 +1,54 @@
+--- a/modules/mtk_vcodec_common_v2/linux/mtk_vcu_controls.h
++++ b/modules/mtk_vcodec_common_v2/linux/mtk_vcu_controls.h
+@@ -8,7 +8,7 @@
+ #include <linux/string.h>
+ #include <linux/compat.h>
+ 
+-#define SHARE_BUF_SIZE 64
++#define SHARE_BUF_SIZE 80
+ #define LOG_INFO_SIZE 1024
+ #define VCODEC_CMDQ_CMD_MAX           (2048)
+ 
+@@ -174,7 +174,6 @@
+ };
+ 
+ struct log_test_nofuse {
+-	int type;
+ 	char log_info[LOG_INFO_SIZE];
+ };
+ 
+--- a/modules/mtk_vcu_v2/mtk_vcu.c
++++ b/modules/mtk_vcu_v2/mtk_vcu.c
+@@ -2899,7 +2899,6 @@
+ 			}
+ 			usleep_range(10000, 20000);
+ 		}
+-		vcu_ptr->vdec_log_info->type = 0;
+ 		memcpy(vcu_ptr->vdec_log_info->log_info,
+ 			val, strnlen(val, LOG_INFO_SIZE - 1) + 1);
+ 	} else
+@@ -2915,9 +2914,8 @@
+ 		vcu_ptr->enable_vcu_dbg_log = 0;
+ 	}
+ 
+-	pr_info("[log wakeup VPUD] log_info %p type %d vcu_ptr %p val %p: %s %lu\n",
++	pr_info("[log wakeup VPUD] log_info %p vcu_ptr %p val %p: %s %lu\n",
+ 		(char *)vcu_ptr->vdec_log_info->log_info,
+-		vcu_ptr->vdec_log_info->type,
+ 		vcu_ptr, val, val,
+ 		(unsigned long)strnlen(val, LOG_INFO_SIZE - 1) + 1);
+ 
+@@ -2965,11 +2963,8 @@
+ 		}
+ 		usleep_range(10000, 20000);
+ 	}
+-	vcu_ptr->vdec_log_info->type = 1;
+-
+-	pr_info("[log wakeup VPUD] log_info %p type %d vcu_ptr %p\n",
+-		(char *)vcu_ptr->vdec_log_info->log_info,
+-		vcu_ptr->vdec_log_info->type, vcu_ptr);
++	pr_info("[log wakeup VPUD] log_info %p vcu_ptr %p\n",
++		(char *)vcu_ptr->vdec_log_info->log_info, vcu_ptr);
+ 
+ 	atomic_set(&vcu_ptr->vdec_log_got, 1);
+ 	wake_up(&vcu_ptr->vdec_log_get_wq);

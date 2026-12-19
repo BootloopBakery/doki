@@ -1,0 +1,44 @@
+ M mindone/BUILD.bazel
+ M mindone/dts/Makefile
+ M mindone/modules/BUILD.bazel
+ D mindone/modules/cmdq_sec_drv/tee_client_api.h
+ M mindone/modules/extcon_mtk_usb/extcon_mtk_usb.c
+ D mindone/modules/gz_tz_system/tee_client_api.h
+ M mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_cfg_table.c
+ M mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_cfg_table.h
+ M mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/imgsensor_platform.h
+ M mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/regulator/regulator.c
+ M mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/regulator/regulator.h
+ M mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_hw.c
+ M mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_pwr_seq.c
+ M mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_sensor_list.c
+ M mindone/modules/imgsensor_isp6s/common/v1_1/imgsensor_sensor_list.h
+ M mindone/modules/include/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h
+ M mindone/modules/include/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor_define.h
+ M mindone/modules/mt6789_mt6366/mt6789_mt6366.c
+ M mindone/modules/pn553/pn553.c
+ M mindone/modules/rpmb_mtk/rpmb_mtk.c
+ M mindone/modules/scp/scp_helper.c
+?? mindone/dts/rmx3630-full-overlay.dtso
+?? mindone/dts/rmx3630-full.dts
+?? mindone/dts/rmx3630-overlay.dtso
+?? mindone/dts/rmx3630.dts
+?? mindone/modules/aw36518_flashlight/
+?? mindone/modules/bq2589x_charger/
+?? mindone/modules/focaltech_ft3518/
+?? mindone/modules/goodix_fp/
+?? mindone/modules/imgsensor_isp6s/common/v1_1/camera_hw/wl2868c_hw/
+?? mindone/modules/imgsensor_isp6s/common/v1_1/ov02b1b_mipi_mono_doki/
+?? mindone/modules/imgsensor_isp6s/common/v1_1/ov16a1q_mipi_raw_doki/
+?? mindone/modules/imgsensor_isp6s/common/v1_1/s5kjn1_mipi_raw_doki/
+?? mindone/modules/imgsensor_isp6s/common/v1_1/sc201cs_mipi_mono_doki/
+?? mindone/modules/mobicore/
+?? mindone/modules/panel_oplus2269c_ams643ag01/
+?? mindone/modules/regulator_vibrator/
+?? mindone/modules/rmx3630_earlyfb/
+?? mindone/modules/rpmb_mtk/dci.h
+?? mindone/modules/rpmb_mtk/drrpmb_Api.h
+?? mindone/modules/rpmb_mtk/drrpmb_gp_Api.h
+?? mindone/modules/sgm7220_typec/
+?? mindone/modules/sia81xx_pa/
+?? mindone/modules/wl2868c/

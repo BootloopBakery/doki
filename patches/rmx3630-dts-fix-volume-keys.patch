@@ -1,0 +1,35 @@
+--- a/dts/rmx3630-full.dts
++++ b/dts/rmx3630-full.dts
+@@ -807,6 +807,32 @@
+ 	mediatek,mic-type = <0x01>;
+ };
+ 
++/* Volume Up is wired to PMIC homekey (override MindOne's KEY_F1 = 0x3b) */
++&mt6366keys {
++	mediatek,long-press-mode = <0x02>;
++	power-off-time-sec = <0x01>;
++
++	home {
++		linux,keycodes = <0x73>;
++	};
++};
++
++/* Volume Down is wired to GPIO 26 active-low (OPLUS EINT, not kpd matrix) */
++&odm {
++	gpio_keys_vol: gpio-keys-vol {
++		compatible = "gpio-keys";
++		status = "okay";
++
++		volume-down {
++			label = "Volume Down";
++			gpios = <&pio 26 1>;
++			linux,code = <0x72>;
++			debounce-interval = <32>;
++			wakeup-source;
++		};
++	};
++};
++
+ /* Enable 26MHz BBCK4 clock buffer for PN553 NFC */
+ &clock_buffer_ctrl {
+ 	mediatek,xo-bbck4 = <0x01>;

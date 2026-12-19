@@ -1,0 +1,50 @@
+--- a/modules/mediatek_drm_v2/mtk_drm_crtc.c
++++ b/modules/mediatek_drm_v2/mtk_drm_crtc.c
+@@ -3882,12 +3882,15 @@
+ 			mtk_crtc_atmoic_ddp_config(crtc, lyeblob_ids, cmdq_handle);
+ 			{
+ 				int sid = mtk_get_session_id(crtc);
+-				int li;
+ 
+-				for (li = 0; li < to_mtk_crtc(crtc)->layer_nr; li++)
+-					mtk_release_layer_fence(sid, li);
+-				mtk_drm_suspend_release_present_fence(crtc->dev->dev, index);
+-				mtk_drm_suspend_release_sf_present_fence(crtc->dev->dev, index);
++				/*
++				 * Do NOT release current-frame layer/present fences
++				 * before cmdq_pkt_flush(): doing so lets Mali overwrite
++				 * active AFBC buffers while OVL is still scanning them
++				 * out. Let _ddp_cmdq_cb() (fence_idx - subtractor) and
++				 * DSI frame-done release fences normally, keeping only
++				 * the safety watchdogs armed.
++				 */
+ 				mindone_fence_wd_kick_all(sid);
+ 				mindone_pf_wd_kick(crtc->dev, index, false);
+ 				mindone_pf_wd_kick(crtc->dev, index, true);
+@@ -4831,19 +4834,16 @@
+ 	id = drm_crtc_index(crtc);
+ 
+ 	if (id == 0 && cb_data->hrt_idx == 0) {
+-		mtk_release_present_fence(session_id,
+-			atomic_read(&priv->crtc_present[id]), 0);
+-		mtk_release_sf_present_fence(session_id,
+-			atomic_read(&priv->crtc_sf_present[id]));
++		/*
++		 * Keep safety watchdogs armed, but do NOT prematurely release
++		 * the current frame's present/layer fences here:
++		 * mtk_crtc_release_input_layer_fence() below releases prior
++		 * frame buffers (fence_idx - subtractor), and CMD-mode DSI
++		 * frame-done IRQ releases the present fence after scanout.
++		 */
+ 		mindone_fence_wd_kick_all(session_id);
+ 		mindone_pf_wd_kick(mtk_crtc->base.dev, id, false);
+ 		mindone_pf_wd_kick(mtk_crtc->base.dev, id, true);
+-		{
+-			int li;
+-
+-			for (li = 0; li < mtk_crtc->layer_nr; li++)
+-				mtk_release_layer_fence(session_id, li);
+-		}
+ 	}
+ 
+ 	CRTC_MMP_EVENT_START(id, frame_cfg, (unsigned long)cb_data->cmdq_handle, 0);

@@ -1,0 +1,32 @@
+diff --git a/media/java/android/media/MediaCodecInfo.java b/media/java/android/media/MediaCodecInfo.java
+index 80edf2ba6..26197d999 100644
+--- a/media/java/android/media/MediaCodecInfo.java
++++ b/media/java/android/media/MediaCodecInfo.java
+@@ -3799,12 +3799,21 @@ public final class MediaCodecInfo {
+                         maxDPBBlocks = Math.max(maxDPBBlocks, DPB);
+                     }
+ 
+-                    int maxLengthInBlocks = (int)(Math.sqrt(maxBlocks * 8));
+-                    applyMacroBlockLimits(
+-                            maxLengthInBlocks, maxLengthInBlocks,
+-                            maxBlocks, maxBlocksPerSecond,
+-                            16 /* blockWidth */, 16 /* blockHeight */,
+-                            1 /* widthAlignment */, 1 /* heightAlignment */);
++                    if ((errors & ERROR_NONE_SUPPORTED) != 0) {
++                        // The codec did not advertise any supported profile/level. Applying
++                        // the AVC level-1 defaults here would conflict with the size range
++                        // declared in media_codecs.xml (e.g. a 160x160 minimum needs 100
++                        // macroblocks, more than level 1 allows) and make updateLimits()
++                        // throw. Trust the XML limits instead.
++                        maxBps = Integer.MAX_VALUE;
++                    } else {
++                        int maxLengthInBlocks = (int)(Math.sqrt(maxBlocks * 8));
++                        applyMacroBlockLimits(
++                                maxLengthInBlocks, maxLengthInBlocks,
++                                maxBlocks, maxBlocksPerSecond,
++                                16 /* blockWidth */, 16 /* blockHeight */,
++                                1 /* widthAlignment */, 1 /* heightAlignment */);
++                    }
+                 } else if (mime.equalsIgnoreCase(MediaFormat.MIMETYPE_VIDEO_MPEG2)) {
+                     int maxWidth = 11, maxHeight = 9, maxRate = 15;
+                     maxBlocks = 99;

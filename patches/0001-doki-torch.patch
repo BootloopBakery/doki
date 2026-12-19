@@ -1,4 +1,4 @@
-From 688810e8a25083ad1510e13d0574c4b3a5eb62cc Mon Sep 17 00:00:00 2001
+From 09770d378603195057dedceb0d04d43b964a6295 Mon Sep 17 00:00:00 2001
 From: Dhina17 <dhinalogu@gmail.com>
 Date: Mon, 27 May 2024 19:19:11 +0530
 Subject: [PATCH] doki: Implement torch light control

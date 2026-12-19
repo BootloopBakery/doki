@@ -1,5 +1,5 @@
-From 1bc5db060c770c8c197c9005904546758eba64d8 Mon Sep 17 00:00:00 2001
-From: RMX3630 Bringup <rmx3630@local>
+From a9bbb97c4d532e6e4a98d531ad2860b2e6e4ad85 Mon Sep 17 00:00:00 2001
+From: plushie-neko <146845322+plushie-neko@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 18:11:21 +0300
 Subject: [PATCH] doki: Implement six-level AW36518 torch control
 

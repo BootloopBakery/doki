@@ -7,7 +7,7 @@ and upgrades still need device testing.
 
 ## Repositories
 
-All Bootloop Bakery projects in this set use the `evolution-17.0` branch.
+All Bootloop Bakery projects in this set use the `cnb` branch.
 
 | Checkout path | Project |
 | --- | --- |
@@ -27,7 +27,7 @@ kernel tree.
 
 ```sh
 mkdir -p .repo/local_manifests
-curl -fL https://raw.githubusercontent.com/BootloopBakery/doki/evolution-17.0/trees/local_manifest.xml -o .repo/local_manifests/doki.xml
+curl -fL https://raw.githubusercontent.com/BootloopBakery/doki/cnb/trees/local_manifest.xml -o .repo/local_manifests/doki.xml
 repo sync -c -j8
 ```
 

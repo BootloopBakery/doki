@@ -4,9 +4,9 @@
             fetch="https://github.com/BootloopBakery" />
 
     <!-- Standalone Realme 10 4G (doki / RMX3630) Device, Prebuilt Kernel (6.18.32 GKI), and Vendor Trees -->
-    <project path="device/realme/doki" name="android_device_realme_doki" remote="doki" revision="evolution-17.0" />
-    <project path="device/realme/doki-kernel" name="android_device_realme_doki-kernel" remote="doki" revision="evolution-17.0" />
-    <project path="vendor/realme/doki" name="proprietary_vendor_realme_doki" remote="doki" revision="evolution-17.0" />
+    <project path="device/realme/doki" name="android_device_realme_doki" remote="doki" revision="cnb" />
+    <project path="device/realme/doki-kernel" name="android_device_realme_doki-kernel" remote="doki" revision="cnb" />
+    <project path="vendor/realme/doki" name="proprietary_vendor_realme_doki" remote="doki" revision="cnb" />
 
     <!-- Official LineageOS MediaTek platform HALs & SEPolicy (Android 17 / lineage-24.0) -->
     <project path="hardware/mediatek" name="LineageOS/android_hardware_mediatek" remote="github" revision="lineage-24.0" clone-depth="1" />
@@ -17,6 +17,6 @@
             fetch="https://github.com/MillenniumOSS" />
     <project path="vendor/mediatek/ims" name="android_vendor_mediatek_ims" remote="MillenniumOSS" revision="seventeen" />
     <!-- Dolby DMS and software DAP for HIDL audio, plus the Lunaris UI -->
-    <project path="hardware/dolby" name="hardware_dolby" remote="doki" revision="evolution-17.0" clone-depth="1" />
-    <project path="packages/apps/LunarisDolby" name="packages_apps_LunarisDolby" remote="doki" revision="evolution-17.0" clone-depth="1" />
+    <project path="hardware/dolby" name="hardware_dolby" remote="doki" revision="cnb" clone-depth="1" />
+    <project path="packages/apps/LunarisDolby" name="packages_apps_LunarisDolby" remote="doki" revision="cnb" clone-depth="1" />
 </manifest>

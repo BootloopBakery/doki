@@ -26,6 +26,7 @@
 #include "mtk_panel_ext.h"
 #include "wl2868c.h"
 
+#define BRIGHTNESS_MIN_VISIBLE	4
 #define BRIGHTNESS_MAX		4095
 #define BRIGHTNESS_HALF		2047
 #define REGFLAG_CMD		0xfffa
@@ -577,6 +578,8 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb, void *handle,
 		level = BRIGHTNESS_MAX;
 	if (level > BRIGHTNESS_HALF && level < 3727)
 		level = BRIGHTNESS_HALF;
+	if (level > 1 && level < BRIGHTNESS_MIN_VISIBLE)
+		level = BRIGHTNESS_MIN_VISIBLE;
 
 	bl_tb0[1] = (level >> 8) & 0x0f;
 	bl_tb0[2] = level & 0xff;

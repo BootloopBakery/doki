@@ -57,6 +57,7 @@ struct bq2589x_chg {
 	u8 revision;
 	bool is_sc89890h;
 	bool online;
+	bool direct_chg_active;
 	int psy_type;
 	int usb_type;
 	u32 input_limit_ua;
@@ -220,7 +221,11 @@ static void bq_update_status(struct bq2589x_chg *bq)
 	if (vbus_type == VBUS_TYPE_OTG)
 		online = false;
 
-	if (online) {
+	if (online && bq->direct_chg_active &&
+	    bq->usb_type == POWER_SUPPLY_USB_TYPE_DCP) {
+		psy_type = bq->psy_type;
+		usb_type = bq->usb_type;
+	} else if (online) {
 		switch (vbus_type) {
 		case VBUS_TYPE_SDP:
 			psy_type = POWER_SUPPLY_TYPE_USB;
@@ -278,7 +283,48 @@ static int bq_op_enable(struct charger_device *chg_dev, bool en)
 {
 	struct bq2589x_chg *bq = dev_get_drvdata(&chg_dev->dev);
 
+	if (en && bq->direct_chg_active)
+		return 0;
+
 	return bq_update_bits(bq, BQ2589X_REG_03, BIT(4), en ? BIT(4) : 0);
+}
+
+static int bq_op_enable_hz(struct charger_device *chg_dev, bool en)
+{
+	struct bq2589x_chg *bq = dev_get_drvdata(&chg_dev->dev);
+
+	if (!en && bq->direct_chg_active)
+		return 0;
+
+	return bq_update_bits(bq, BQ2589X_REG_00, BIT(7), en ? BIT(7) : 0);
+}
+
+static int bq_op_enable_direct_charging(struct charger_device *chg_dev, bool en)
+{
+	struct bq2589x_chg *bq = dev_get_drvdata(&chg_dev->dev);
+	int ret;
+
+	if (en) {
+		bq->direct_chg_active = true;
+		/* Suspend buck charging and put input FET in HiZ during VOOC/SVOOC */
+		ret = bq_update_bits(bq, BQ2589X_REG_03, BIT(4), 0);
+		if (!ret)
+			ret = bq_update_bits(bq, BQ2589X_REG_00, BIT(7), BIT(7));
+	} else {
+		bq->direct_chg_active = false;
+		ret = bq_update_bits(bq, BQ2589X_REG_00, BIT(7), 0);
+		if (bq->input_limit_ua)
+			bq_set_iinlim_ua(bq, bq->input_limit_ua);
+		if (bq->ichg_ua)
+			bq_set_ichg_ua(bq, bq->ichg_ua);
+		bq_update_status(bq);
+		if (bq->online)
+			bq_update_bits(bq, BQ2589X_REG_03, BIT(4), BIT(4));
+	}
+
+	if (bq->psy)
+		power_supply_changed(bq->psy);
+	return ret;
 }
 
 static int bq_op_is_enabled(struct charger_device *chg_dev, bool *en)
@@ -449,6 +495,8 @@ static const struct charger_ops bq2589x_chg_ops = {
 	.is_charging_done = bq_op_is_charging_done,
 	.plug_in = bq_op_plug_in,
 	.plug_out = bq_op_plug_out,
+	.enable_hz = bq_op_enable_hz,
+	.enable_direct_charging = bq_op_enable_direct_charging,
 	.get_charging_current = bq_op_get_ichg,
 	.set_charging_current = bq_op_set_ichg,
 	.get_constant_voltage = bq_op_get_cv,
@@ -504,6 +552,10 @@ static int bq_psy_get_prop(struct power_supply *psy,
 		val->intval = bq->online ? 1 : 0;
 		return 0;
 	case POWER_SUPPLY_PROP_STATUS:
+		if (bq->direct_chg_active && bq->online) {
+			val->intval = POWER_SUPPLY_STATUS_CHARGING;
+			return 0;
+		}
 		if (bq_read_byte(bq, BQ2589X_REG_0B, &reg))
 			return -EIO;
 		switch ((reg >> 3) & 0x03) {
@@ -565,10 +617,18 @@ static int bq_psy_set_prop(struct power_supply *psy,
 	switch (psp) {
 	case POWER_SUPPLY_PROP_ONLINE:
 		if (val->intval) {
-			/* Trigger BC1.2/HVDCP re-detection on VBUS attach */
-			bq_update_bits(bq, BQ2589X_REG_02, BIT(1), BIT(1));
-			mod_delayed_work(system_wq, &bq->irq_work,
-					 msecs_to_jiffies(250));
+			if (!bq->direct_chg_active &&
+			    (!bq->online ||
+			     bq->usb_type == POWER_SUPPLY_USB_TYPE_UNKNOWN)) {
+				/* Trigger BC1.2/HVDCP detection on VBUS attach */
+				bq_update_bits(bq, BQ2589X_REG_02, BIT(1), BIT(1));
+				mod_delayed_work(system_wq, &bq->irq_work,
+						 msecs_to_jiffies(250));
+			} else {
+				bq_update_status(bq);
+				if (bq->psy)
+					power_supply_changed(bq->psy);
+			}
 		} else {
 			bq_update_status(bq);
 		}
@@ -592,6 +652,10 @@ static int bq_psy_is_writeable(struct power_supply *psy,
 	       psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT ||
 	       psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE;
 }
+
+static char *bq2589x_supplied_to[] = {
+	"mtk-master-charger",
+};
 
 static int bq2589x_probe(struct i2c_client *client)
 {
@@ -649,6 +713,8 @@ static int bq2589x_probe(struct i2c_client *client)
 
 	psy_cfg.drv_data = bq;
 	psy_cfg.fwnode = dev_fwnode(dev);
+	psy_cfg.supplied_to = bq2589x_supplied_to;
+	psy_cfg.num_supplicants = ARRAY_SIZE(bq2589x_supplied_to);
 	bq->psy = devm_power_supply_register(dev, &bq->psy_desc, &psy_cfg);
 	if (IS_ERR(bq->psy))
 		return dev_err_probe(dev, PTR_ERR(bq->psy),

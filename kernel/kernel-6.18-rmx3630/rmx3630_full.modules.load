@@ -127,6 +127,7 @@ charger_class.ko
 mtk_charger_algorithm_class.ko
 bq2589x_charger.ko
 mtk_chg_det.ko
+sc8547_voocphy.ko
 mtk_charger_framework.ko
 mt6358_battery.ko
 charger_cooling.ko

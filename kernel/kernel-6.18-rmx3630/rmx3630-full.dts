@@ -926,6 +926,30 @@
 	};
 };
 
+/* VOOC / 33W SuperVOOC Charge Pump (Southchip SC8547 / SC8547A) */
+&i2c7 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <400000>;
+	mediatek,use-open-drain;
+
+	sc8547: sc8547-charger@6f {
+		compatible = "sc,sc8547-master";
+		reg = <0x6f>;
+		interrupt-parent = <&pio>;
+		interrupts = <12 IRQ_TYPE_EDGE_FALLING>;
+		switch1-gpios = <&pio 155 0>;
+		pinctrl-names = "switch_active", "switch_sleep",
+				"irq_active", "irq_sleep";
+		pinctrl-0 = <&vooc_switch_active>;
+		pinctrl-1 = <&vooc_switch_sleep>;
+		pinctrl-2 = <&vooc_irq_active>;
+		pinctrl-3 = <&vooc_irq_sleep>;
+		status = "okay";
+	};
+};
+
 /* Touchscreen (FocalTech FT3518) */
 &i2c0 {
 	status = "okay";
@@ -1077,6 +1101,34 @@
 			pinmux = <0x9d00>;
 			slew-rate = <1>;
 			output-low;
+		};
+	};
+
+	vooc_switch_active: vooc_switch_active {
+		pins_cmd_dat {
+			pinmux = <0x9b00>;
+			output-high;
+		};
+	};
+
+	vooc_switch_sleep: vooc_switch_sleep {
+		pins_cmd_dat {
+			pinmux = <0x9b00>;
+			output-low;
+		};
+	};
+
+	vooc_irq_active: vooc_irq_active {
+		pins_cmd_dat {
+			pinmux = <0x0c00>;
+			slew-rate = <0>;
+		};
+	};
+
+	vooc_irq_sleep: vooc_irq_sleep {
+		pins_cmd_dat {
+			pinmux = <0x0c00>;
+			slew-rate = <0>;
 		};
 	};
 };

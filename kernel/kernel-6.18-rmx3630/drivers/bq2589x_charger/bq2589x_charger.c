@@ -206,7 +206,7 @@ static int bq_get_mivr_uv(struct bq2589x_chg *bq, u32 *uv)
 
 static void bq_update_status(struct bq2589x_chg *bq)
 {
-	u8 stat = 0, vbus = 0;
+	u8 stat = 0;
 	u8 vbus_type;
 	bool online;
 	int psy_type = POWER_SUPPLY_TYPE_UNKNOWN;
@@ -214,10 +214,14 @@ static void bq_update_status(struct bq2589x_chg *bq)
 
 	if (bq_read_byte(bq, BQ2589X_REG_0B, &stat))
 		return;
-	bq_read_byte(bq, BQ2589X_REG_11, &vbus);
 
 	vbus_type = (stat >> 5) & 0x07;
-	online = !!(stat & BIT(2)) || !!(vbus & BIT(7));
+	/*
+	 * Use real-time PG_STAT (REG_0B BIT(2)) rather than REG_11 VBUS_GD:
+	 * VBUS_GD only refreshes on the 1Hz ADC tick and stays high for up to
+	 * 1s after unplug, causing CHRDET/INT unplug events to be ignored.
+	 */
+	online = !!(stat & BIT(2));
 	if (vbus_type == VBUS_TYPE_OTG)
 		online = false;
 
@@ -272,6 +276,14 @@ static void bq_irq_work_fn(struct work_struct *work)
 static irqreturn_t bq_irq_handler(int irq, void *data)
 {
 	struct bq2589x_chg *bq = data;
+	u8 stat = 0, fault = 0;
+
+	if (!bq_read_byte(bq, BQ2589X_REG_0B, &stat) && !(stat & BIT(2))) {
+		cancel_delayed_work(&bq->irq_work);
+		bq_read_byte(bq, BQ2589X_REG_0C, &fault);
+		bq_update_status(bq);
+		return IRQ_HANDLED;
+	}
 
 	mod_delayed_work(system_wq, &bq->irq_work, msecs_to_jiffies(100));
 	return IRQ_HANDLED;
@@ -631,6 +643,9 @@ static int bq_psy_set_prop(struct power_supply *psy,
 			}
 		} else {
 			bq_update_status(bq);
+			if (bq->online)
+				mod_delayed_work(system_wq, &bq->irq_work,
+						 msecs_to_jiffies(30));
 		}
 		return 0;
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
@@ -655,6 +670,7 @@ static int bq_psy_is_writeable(struct power_supply *psy,
 
 static char *bq2589x_supplied_to[] = {
 	"mtk-master-charger",
+	"battery",
 };
 
 static int bq2589x_probe(struct i2c_client *client)

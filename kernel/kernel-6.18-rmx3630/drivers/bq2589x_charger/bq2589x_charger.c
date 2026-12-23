@@ -12,6 +12,8 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
+#include <linux/pm.h>
+#include <linux/pm_wakeup.h>
 #include <linux/power_supply.h>
 #include <linux/workqueue.h>
 
@@ -58,6 +60,8 @@ struct bq2589x_chg {
 	bool is_sc89890h;
 	bool online;
 	bool direct_chg_active;
+	bool suspended;
+	bool irq_pending;
 	int psy_type;
 	int usb_type;
 	u32 input_limit_ua;
@@ -269,6 +273,11 @@ static void bq_irq_work_fn(struct work_struct *work)
 					      irq_work.work);
 	u8 fault = 0;
 
+	if (READ_ONCE(bq->suspended)) {
+		bq->irq_pending = true;
+		return;
+	}
+
 	bq_read_byte(bq, BQ2589X_REG_0C, &fault);
 	bq_update_status(bq);
 }
@@ -277,6 +286,12 @@ static irqreturn_t bq_irq_handler(int irq, void *data)
 {
 	struct bq2589x_chg *bq = data;
 	u8 stat = 0, fault = 0;
+
+	pm_wakeup_event(bq->dev, 2000);
+	if (READ_ONCE(bq->suspended)) {
+		bq->irq_pending = true;
+		return IRQ_HANDLED;
+	}
 
 	if (!bq_read_byte(bq, BQ2589X_REG_0B, &stat) && !(stat & BIT(2))) {
 		cancel_delayed_work(&bq->irq_work);
@@ -708,10 +723,15 @@ static int bq2589x_probe(struct i2c_client *client)
 	/* Disable ILIM pin clamp & disable HW WDT auto-reset until framework kicks */
 	bq_update_bits(bq, BQ2589X_REG_00, BIT(6), 0);
 	bq_update_bits(bq, BQ2589X_REG_07, 0x30, 0x00);
-	/* Enable 1Hz continuous ADC, 9V HVDCP/MaxCharge handshake, and auto DPDM */
+	/*
+	 * Enable 1Hz continuous ADC and auto BC1.2 DPDM, but keep HVDCP/MaxCharge
+	 * disabled (matching stock RMX3630): otherwise BQ25890H negotiates 9V QC
+	 * on SuperVOOC bricks and drops VBUS when D+/D- switches to SC8547.
+	 */
 	bq_update_bits(bq, BQ2589X_REG_02,
 		       BIT(6) | BIT(3) | BIT(2) | BIT(0),
-		       BIT(6) | BIT(3) | BIT(2) | BIT(0));
+		       BIT(6) | BIT(0));
+	device_init_wakeup(dev, true);
 	bq_set_mivr_uv(bq, vlim * 1000);
 	bq_set_iterm_ua(bq, iterm * 1000);
 
@@ -785,6 +805,30 @@ static const struct i2c_device_id bq2589x_id[] = {
 };
 MODULE_DEVICE_TABLE(i2c, bq2589x_id);
 
+static int bq2589x_suspend(struct device *dev)
+{
+	struct bq2589x_chg *bq = dev_get_drvdata(dev);
+
+	WRITE_ONCE(bq->suspended, true);
+	return 0;
+}
+
+static int bq2589x_resume(struct device *dev)
+{
+	struct bq2589x_chg *bq = dev_get_drvdata(dev);
+
+	WRITE_ONCE(bq->suspended, false);
+	if (bq->irq_pending) {
+		bq->irq_pending = false;
+		mod_delayed_work(system_wq, &bq->irq_work, msecs_to_jiffies(20));
+	}
+	return 0;
+}
+
+static const struct dev_pm_ops bq2589x_pm_ops = {
+	SET_SYSTEM_SLEEP_PM_OPS(bq2589x_suspend, bq2589x_resume)
+};
+
 static struct i2c_driver bq2589x_driver = {
 	.probe = bq2589x_probe,
 	.remove = bq2589x_remove,
@@ -792,6 +836,7 @@ static struct i2c_driver bq2589x_driver = {
 	.driver = {
 		.name = "bq2589x_charger",
 		.of_match_table = bq2589x_of_match,
+		.pm = &bq2589x_pm_ops,
 	},
 };
 module_i2c_driver(bq2589x_driver);

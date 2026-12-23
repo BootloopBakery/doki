@@ -940,12 +940,16 @@
 		interrupt-parent = <&pio>;
 		interrupts = <12 IRQ_TYPE_EDGE_FALLING>;
 		switch1-gpios = <&pio 155 0>;
+		chargerid-switch-gpios = <&pio 151 0>;
 		pinctrl-names = "switch_active", "switch_sleep",
+				"chargerid_active", "chargerid_sleep",
 				"irq_active", "irq_sleep";
 		pinctrl-0 = <&vooc_switch_active>;
 		pinctrl-1 = <&vooc_switch_sleep>;
-		pinctrl-2 = <&vooc_irq_active>;
-		pinctrl-3 = <&vooc_irq_sleep>;
+		pinctrl-2 = <&vooc_chargerid_active>;
+		pinctrl-3 = <&vooc_chargerid_sleep>;
+		pinctrl-4 = <&vooc_irq_active>;
+		pinctrl-5 = <&vooc_irq_sleep>;
 		status = "okay";
 	};
 };
@@ -1114,6 +1118,20 @@
 	vooc_switch_sleep: vooc_switch_sleep {
 		pins_cmd_dat {
 			pinmux = <0x9b00>;
+			output-low;
+		};
+	};
+
+	vooc_chargerid_active: vooc_chargerid_active {
+		pins_cmd_dat {
+			pinmux = <0x9700>;
+			output-high;
+		};
+	};
+
+	vooc_chargerid_sleep: vooc_chargerid_sleep {
+		pins_cmd_dat {
+			pinmux = <0x9700>;
 			output-low;
 		};
 	};

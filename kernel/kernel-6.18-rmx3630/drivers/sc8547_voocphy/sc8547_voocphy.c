@@ -12,6 +12,7 @@
 #include <linux/bitops.h>
 #include <linux/delay.h>
 #include <linux/device.h>
+#include <linux/gpio.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
@@ -23,6 +24,7 @@
 #include <linux/notifier.h>
 #include <linux/of.h>
 #include <linux/pinctrl/consumer.h>
+#include <linux/pm_wakeup.h>
 #include <linux/power_supply.h>
 #include <linux/property.h>
 #include <linux/random.h>
@@ -55,6 +57,7 @@
 #define SC8547_REG_1B			0x1b /* VBAT ADC H/L (1.25 mV/LSB) */
 #define SC8547_REG_21			0x21 /* DPDM_CTRL1 */
 #define SC8547_REG_22			0x22 /* DPDM_CTRL2 */
+#define SC8547_REG_23			0x23 /* DPDM_STAT (VDP/VDM) */
 #define SC8547_REG_2B			0x2b /* VOOC_CTRL */
 #define SC8547_REG_2C			0x2c /* TX_WDATA_H (bits 9:8) */
 #define SC8547_REG_2D			0x2d /* TX_WDATA_L (bits 7:0) */
@@ -158,9 +161,10 @@
 #define RMX3630_WARM_ALLOW_SOC		50
 
 #define HANDSHAKE_DELAY_MS		1200
-#define HANDSHAKE_TIMEOUT_MS		2500
+#define HANDSHAKE_TIMEOUT_MS		4000
 #define MONITOR_PERIOD_MS		500
 #define COMM_WATCHDOG_MS		1800
+#define STEP_DEBOUNCE_TICKS		3
 
 enum vooc_adapter_kind {
 	VOOC_ADAPTER_NONE = 0,
@@ -253,9 +257,13 @@ struct sc8547_vooc {
 	struct mutex i2c_lock;
 
 	struct gpio_desc *switch_gpio;
+	struct gpio_desc *chargerid_gpio;
+	int chargerid_legacy_gpio;
 	struct pinctrl *pinctrl;
 	struct pinctrl_state *sw_active;
 	struct pinctrl_state *sw_sleep;
+	struct pinctrl_state *chid_active;
+	struct pinctrl_state *chid_sleep;
 	struct pinctrl_state *irq_active;
 	struct pinctrl_state *irq_sleep;
 
@@ -263,6 +271,8 @@ struct sc8547_vooc {
 	struct power_supply_desc psy_desc;
 	struct notifier_block psy_nb;
 	struct charger_device *primary_chg;
+	struct wakeup_source *ws;
+	bool ws_held;
 
 	struct delayed_work detect_work;
 	struct delayed_work monitor_work;
@@ -272,6 +282,7 @@ struct sc8547_vooc {
 	bool enabled;
 	bool dcp_attached;
 	bool attempted_this_plug;
+	bool reactive_retried;
 	bool direct_chg_claimed;
 	bool cp_mos_enabled;
 
@@ -310,6 +321,7 @@ struct sc8547_vooc {
 	u8 target_ibus_100ma;
 	u8 need_change_curr;
 	u8 cur_step_idx;
+	u8 step_over_cnt;
 	ktime_t last_rx_time;
 
 	/* Live telemetry */
@@ -404,14 +416,28 @@ static int sc_read_block(struct sc8547_vooc *sc, u8 reg, u8 *buf, u8 len)
 
 static void sc_set_dpdm_switch(struct sc8547_vooc *sc, bool vooc_mode)
 {
-	if (sc->pinctrl) {
-		if (vooc_mode && !IS_ERR_OR_NULL(sc->sw_active))
+	if (vooc_mode) {
+		/* Stage 1: route USB-C D+/D- away from AP USB to VOOC/chargerid path (GPIO 151) */
+		if (sc->pinctrl && !IS_ERR_OR_NULL(sc->chid_active))
+			pinctrl_select_state(sc->pinctrl, sc->chid_active);
+		if (sc->chargerid_gpio)
+			gpiod_set_value_cansleep(sc->chargerid_gpio, 1);
+		usleep_range(5000, 6000);
+		/* Stage 2: connect D+/D- to SC8547 VOOCPHY (GPIO 155) */
+		if (sc->pinctrl && !IS_ERR_OR_NULL(sc->sw_active))
 			pinctrl_select_state(sc->pinctrl, sc->sw_active);
-		else if (!vooc_mode && !IS_ERR_OR_NULL(sc->sw_sleep))
+		if (sc->switch_gpio)
+			gpiod_set_value_cansleep(sc->switch_gpio, 1);
+	} else {
+		if (sc->pinctrl && !IS_ERR_OR_NULL(sc->sw_sleep))
 			pinctrl_select_state(sc->pinctrl, sc->sw_sleep);
+		if (sc->switch_gpio)
+			gpiod_set_value_cansleep(sc->switch_gpio, 0);
+		if (sc->pinctrl && !IS_ERR_OR_NULL(sc->chid_sleep))
+			pinctrl_select_state(sc->pinctrl, sc->chid_sleep);
+		if (sc->chargerid_gpio)
+			gpiod_set_value_cansleep(sc->chargerid_gpio, 0);
 	}
-	if (sc->switch_gpio)
-		gpiod_set_value_cansleep(sc->switch_gpio, vooc_mode ? 1 : 0);
 }
 
 static void sc_claim_primary_chg(struct sc8547_vooc *sc, bool claim)
@@ -558,12 +584,35 @@ static void sc_hw_init_voocphy(struct sc8547_vooc *sc)
 	if (!sc_read_byte(sc, SC8547_REG_3A, &val))
 		sc_write_byte(sc, SC8547_REG_3A, val | BIT(6));
 
-	/* Enable DPDM VOOCPHY transceiver */
+	/* Enable DPDM VOOCPHY transceiver (match stock sc8547_init_vooc: ADC stays off until stage 2) */
 	sc_write_byte(sc, SC8547_REG_21, 0x21);
 	sc_write_byte(sc, SC8547_REG_22, 0x00);
 	sc_write_byte(sc, SC8547_REG_33, 0xd1);
+	sc_write_byte(sc, SC8547_REG_2C, 0x00);
+	sc_write_byte(sc, SC8547_REG_2D, 0x00);
 	sc_write_byte(sc, SC8547_REG_30, 0x05); /* unmask RXDATA_DONE */
-	sc_write_byte(sc, SC8547_REG_11, 0x80); /* enable continuous ADC */
+
+	/* Clear any stale latched flags before starting handshake */
+	sc_read_byte(sc, SC8547_REG_2F, &val);
+	sc_read_byte(sc, SC8547_REG_0F, &val);
+}
+
+static void sc_hw_reactive_voocphy(struct sc8547_vooc *sc)
+{
+	u8 val = 0;
+
+	sc_write_word(sc, SC8547_REG_31, 0x0000);
+	if (!sc_read_byte(sc, SC8547_REG_3A, &val))
+		sc_write_byte(sc, SC8547_REG_3A, val | (3 << 5));
+
+	sc_write_byte(sc, SC8547_REG_21, 0x21);
+	sc_write_byte(sc, SC8547_REG_22, 0x00);
+	sc_write_byte(sc, SC8547_REG_33, 0xd1);
+	sc_write_byte(sc, SC8547_REG_2C, 0x00);
+	sc_write_byte(sc, SC8547_REG_2D, 0x00);
+	sc_write_byte(sc, SC8547_REG_30, 0x05);
+	sc_read_byte(sc, SC8547_REG_2F, &val);
+	sc_write_byte(sc, SC8547_REG_2B, 0x81);
 }
 
 static void sc_hw_config_mode(struct sc8547_vooc *sc)
@@ -697,6 +746,18 @@ static void sc_reset_protocol_vars(struct sc8547_vooc *sc)
 	sc->target_ibus_100ma = RMX3630_MIN_TARGET_100MA;
 	sc->need_change_curr = 0;
 	sc->cur_step_idx = 0;
+	sc->step_over_cnt = 0;
+}
+
+static void sc_hold_ws(struct sc8547_vooc *sc, bool hold)
+{
+	if (!sc->ws || sc->ws_held == hold)
+		return;
+	if (hold)
+		__pm_stay_awake(sc->ws);
+	else
+		__pm_relax(sc->ws);
+	sc->ws_held = hold;
 }
 
 /* Caller must hold sc->lock */
@@ -706,17 +767,21 @@ static void sc_stop_session_locked(struct sc8547_vooc *sc,
 {
 	if (sc->state != VOOC_STATE_IDLE || sc->cp_mos_enabled ||
 	    sc->direct_chg_claimed) {
-		dev_info(sc->dev, "stopping VOOCPHY (%s, state=%d->%d)\n",
-			 reason, sc->state, next_state);
+		dev_info(sc->dev, "stopping VOOCPHY (%s, state=%d->%d, last_rx=0x%02x flag=0x%02x vbus=%dmV)\n",
+			 reason, sc->state, next_state, sc->rx_byte,
+			 sc->vooc_flag, sc->cp_vbus_mv);
 	}
 
 	sc_hw_reset_voocphy(sc);
 	sc_set_dpdm_switch(sc, false);
 	sc_claim_primary_chg(sc, false);
+	sc_hold_ws(sc, false);
 
 	sc->state = next_state;
 	sc->adapter_kind = VOOC_ADAPTER_NONE;
 	sc->vbus_status = VOOC_VBUS_UNKNOWN;
+	sc->cp_vbus_mv = 0;
+	sc->cp_vbat_mv = 0;
 	sc->cp_ibus_ma = 0;
 	sc->target_ibus_100ma = 0;
 
@@ -1108,10 +1173,15 @@ static irqreturn_t sc8547_irq_thread(int irq, void *data)
 	sc->vooc_flag = (word >> 8) & 0xff;
 
 	if (!(sc->vooc_flag & VOOC_FLAG_RXDATA_DONE)) {
-		u8 int_flag = 0, conv_stat = 0;
+		u8 int_flag = 0, conv_stat = 0, reg23 = 0;
 
 		sc_read_byte(sc, SC8547_REG_0F, &int_flag);
 		sc_read_byte(sc, SC8547_REG_06, &conv_stat);
+		sc_read_byte(sc, SC8547_REG_23, &reg23);
+		if (sc->state == VOOC_STATE_HANDSHAKING) {
+			dev_dbg(sc->dev, "VOOCPHY irq (no RX): rx=0x%02x flag=0x%02x reg23=0x%02x reg0f=0x%02x reg06=0x%02x\n",
+				sc->rx_byte, sc->vooc_flag, reg23, int_flag, conv_stat);
+		}
 		if ((int_flag & SC8547_FATAL_FAULT_MASK) ||
 		    (conv_stat & (SC8547_TSHUT_FLAG | SC8547_PIN_DIAG_FAIL_FLAG))) {
 			dev_err(sc->dev, "HW protection tripped: reg0f=0x%02x reg06=0x%02x\n",
@@ -1127,11 +1197,15 @@ static irqreturn_t sc8547_irq_thread(int irq, void *data)
 	if (!sc->start_valid_frame) {
 		if (sc->rx_byte == VOOC_FIRST_FRAME) {
 			sc->start_valid_frame = true;
+			dev_info(sc->dev, "VOOCPHY first frame 0x%02x received\n",
+				 sc->rx_byte);
 		} else if (++sc->ignore_frames > VOOC_MAX_IGNORE_FRAMES) {
 			sc_stop_session_locked(sc, VOOC_STATE_IDLE, "invalid_first_frame");
 			mutex_unlock(&sc->lock);
 			return IRQ_HANDLED;
 		} else {
+			dev_info(sc->dev, "VOOCPHY ignoring pre-frame #%u rx=0x%02x flag=0x%02x\n",
+				 sc->ignore_frames, sc->rx_byte, sc->vooc_flag);
 			mutex_unlock(&sc->lock);
 			return IRQ_HANDLED;
 		}
@@ -1215,6 +1289,11 @@ static irqreturn_t sc8547_irq_thread(int irq, void *data)
 		sc->batt_sys_cnt--;
 
 	sc_send_tx_frame(sc);
+	if (sc->state == VOOC_STATE_HANDSHAKING) {
+		dev_dbg(sc->dev, "VOOCPHY frame: rx=0x%02x cmd=0x%02x tx=%02x%02x allow=%d\n",
+			sc->rx_byte, sc->ask_cmd, sc->tx_buf[1], sc->tx_buf[0],
+			ap_allow ? 1 : 0);
+	}
 
 	/*
 	 * Transition into stage 2 as soon as we reply fastchg_allow=1:
@@ -1279,6 +1358,20 @@ static void sc8547_monitor_work(struct work_struct *work)
 
 	idle_ms = ktime_ms_delta(ktime_get(), sc->last_rx_time);
 	if (sc->state == VOOC_STATE_HANDSHAKING && idle_ms > HANDSHAKE_TIMEOUT_MS) {
+		if (!sc->reactive_retried && !sc->start_valid_frame) {
+			u8 reg23 = 0;
+
+			sc->reactive_retried = true;
+			sc->last_rx_time = ktime_get();
+			sc_read_byte(sc, SC8547_REG_23, &reg23);
+			dev_info(sc->dev, "handshake retry via reactive_voocphy (flag=0x%02x reg23=0x%02x)\n",
+				 sc->vooc_flag, reg23);
+			sc_hw_reactive_voocphy(sc);
+			mod_delayed_work(system_wq, &sc->monitor_work,
+					 msecs_to_jiffies(HANDSHAKE_TIMEOUT_MS));
+			mutex_unlock(&sc->lock);
+			return;
+		}
 		sc_stop_session_locked(sc, VOOC_STATE_IDLE, "handshake_timeout");
 		mutex_unlock(&sc->lock);
 		return;
@@ -1338,14 +1431,19 @@ static void sc8547_monitor_work(struct work_struct *work)
 			sc->cur_step_idx = count - 1;
 
 		if (sc->gauge_vbat_mv >= curve[sc->cur_step_idx].vbat_mv) {
-			if (curve[sc->cur_step_idx].exit_fastchg ||
-			    sc->cur_step_idx + 1 >= count) {
-				sc_stop_session_locked(sc, VOOC_STATE_DONE,
-						       "curve_complete");
-				mutex_unlock(&sc->lock);
-				return;
+			if (++sc->step_over_cnt >= STEP_DEBOUNCE_TICKS) {
+				sc->step_over_cnt = 0;
+				if (curve[sc->cur_step_idx].exit_fastchg ||
+				    sc->cur_step_idx + 1 >= count) {
+					sc_stop_session_locked(sc, VOOC_STATE_DONE,
+							       "curve_complete");
+					mutex_unlock(&sc->lock);
+					return;
+				}
+				sc->cur_step_idx++;
 			}
-			sc->cur_step_idx++;
+		} else {
+			sc->step_over_cnt = 0;
 		}
 
 		{
@@ -1395,19 +1493,32 @@ static void sc8547_detect_work(struct work_struct *work)
 		sc->primary_chg = get_charger_by_name("primary_chg");
 
 	sc->attempted_this_plug = true;
+	sc->reactive_retried = false;
 	sc_reset_protocol_vars(sc);
+	sc_hold_ws(sc, true);
 	sc_hw_init_voocphy(sc);
 	sc->state = VOOC_STATE_HANDSHAKING;
 	sc->last_rx_time = ktime_get();
 
-	/* Route D+/D- to SC8547 and kick hardware VOOC handshake */
+	/* Route D+/D- to SC8547 (GPIO 151 + GPIO 155) and kick hardware VOOC handshake */
 	sc_set_dpdm_switch(sc, true);
 	usleep_range(5000, 8000);
-	sc_write_byte(sc, SC8547_REG_2B, 0x81);
+	{
+		u8 r21 = 0, r23 = 0, r30 = 0, r33 = 0, r3a = 0;
 
-	dev_info(sc->dev, "started SC8547 VOOCPHY handshake (soc=%d%% vbat=%d mV temp=%d.%dC)\n",
-		 sc->batt_soc, sc->gauge_vbat_mv,
-		 sc->batt_temp_decic / 10, abs(sc->batt_temp_decic % 10));
+		sc_read_byte(sc, SC8547_REG_21, &r21);
+		sc_read_byte(sc, SC8547_REG_23, &r23);
+		sc_read_byte(sc, SC8547_REG_30, &r30);
+		sc_read_byte(sc, SC8547_REG_33, &r33);
+		sc_read_byte(sc, SC8547_REG_3A, &r3a);
+		dev_info(sc->dev, "started SC8547 VOOCPHY handshake (soc=%d%% vbat=%d mV temp=%d.%dC sw1=%d chid=%d r21=0x%02x r23=0x%02x r30=0x%02x r33=0x%02x r3a=0x%02x)\n",
+			 sc->batt_soc, sc->gauge_vbat_mv,
+			 sc->batt_temp_decic / 10, abs(sc->batt_temp_decic % 10),
+			 sc->switch_gpio ? gpiod_get_value_cansleep(sc->switch_gpio) : -1,
+			 sc->chargerid_gpio ? gpiod_get_value_cansleep(sc->chargerid_gpio) : -1,
+			 r21, r23, r30, r33, r3a);
+	}
+	sc_write_byte(sc, SC8547_REG_2B, 0x81);
 
 	mod_delayed_work(system_wq, &sc->monitor_work,
 			 msecs_to_jiffies(HANDSHAKE_TIMEOUT_MS));
@@ -1618,6 +1729,8 @@ static int sc8547_probe(struct i2c_client *client)
 	if (!IS_ERR(sc->pinctrl)) {
 		sc->sw_active = pinctrl_lookup_state(sc->pinctrl, "switch_active");
 		sc->sw_sleep = pinctrl_lookup_state(sc->pinctrl, "switch_sleep");
+		sc->chid_active = pinctrl_lookup_state(sc->pinctrl, "chargerid_active");
+		sc->chid_sleep = pinctrl_lookup_state(sc->pinctrl, "chargerid_sleep");
 		sc->irq_active = pinctrl_lookup_state(sc->pinctrl, "irq_active");
 		sc->irq_sleep = pinctrl_lookup_state(sc->pinctrl, "irq_sleep");
 		if (!IS_ERR_OR_NULL(sc->irq_active))
@@ -1626,10 +1739,32 @@ static int sc8547_probe(struct i2c_client *client)
 		sc->pinctrl = NULL;
 	}
 
+	sc->chargerid_legacy_gpio = -EINVAL;
 	sc->switch_gpio = devm_gpiod_get_optional(dev, "switch1", GPIOD_OUT_LOW);
 	if (IS_ERR(sc->switch_gpio))
 		return dev_err_probe(dev, PTR_ERR(sc->switch_gpio),
 				     "failed to get switch1 GPIO\n");
+
+	sc->chargerid_gpio = devm_gpiod_get_optional(dev, "chargerid-switch",
+						     GPIOD_OUT_LOW);
+	if (IS_ERR(sc->chargerid_gpio))
+		return dev_err_probe(dev, PTR_ERR(sc->chargerid_gpio),
+				     "failed to get chargerid-switch GPIO\n");
+	if (!sc->chargerid_gpio && sc->switch_gpio) {
+		int chid_num = desc_to_gpio(sc->switch_gpio) - 4;
+
+		if (chid_num >= 0 &&
+		    !gpio_request_one(chid_num, GPIOF_OUT_INIT_LOW,
+				      "sc8547-chargerid-sw")) {
+			sc->chargerid_legacy_gpio = chid_num;
+			sc->chargerid_gpio = gpio_to_desc(chid_num);
+			dev_info(dev, "acquired RMX3630 chargerid switch GPIO %d (offset 151)\n",
+				 chid_num);
+		} else {
+			dev_warn(dev, "could not acquire chargerid switch GPIO %d\n",
+				 chid_num);
+		}
+	}
 
 	/* Ensure normal USB path & safe SC8547 defaults on boot */
 	sc_set_dpdm_switch(sc, false);
@@ -1644,10 +1779,13 @@ static int sc8547_probe(struct i2c_client *client)
 
 	psy_cfg.drv_data = sc;
 	psy_cfg.fwnode = dev_fwnode(dev);
+	psy_cfg.no_wakeup_source = true;
 	sc->psy = devm_power_supply_register(dev, &sc->psy_desc, &psy_cfg);
 	if (IS_ERR(sc->psy))
 		return dev_err_probe(dev, PTR_ERR(sc->psy),
 				     "failed to register sc8547-voocphy psy\n");
+
+	sc->ws = wakeup_source_register(dev, "sc8547_voocphy");
 
 	if (client->irq <= 0)
 		return dev_err_probe(dev, -EINVAL, "missing SC8547 IRQ\n");
@@ -1688,6 +1826,12 @@ static void sc8547_remove(struct i2c_client *client)
 	mutex_lock(&sc->lock);
 	sc_stop_session_locked(sc, VOOC_STATE_IDLE, "driver_remove");
 	mutex_unlock(&sc->lock);
+	if (sc->chargerid_legacy_gpio >= 0) {
+		gpio_free(sc->chargerid_legacy_gpio);
+		sc->chargerid_legacy_gpio = -EINVAL;
+		sc->chargerid_gpio = NULL;
+	}
+	wakeup_source_unregister(sc->ws);
 }
 
 static void sc8547_shutdown(struct i2c_client *client)

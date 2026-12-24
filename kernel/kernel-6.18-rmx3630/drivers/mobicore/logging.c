@@ -76,6 +76,10 @@ static inline void dev_print_level(u16 prev_source, u32 cpuid)
 			/* TEE user-space */
 			dev_err(g_ctx.mcd, "%03x(%u)|%s\n", prev_source,
 				cpuid, log_ctx.line);
+		else if (strstr(log_ctx.line, "Clean by set/ways"))
+			/* Harmless Cortex-A76 cache-maintenance notice from MTK TEE */
+			dev_dbg(g_ctx.mcd, "mtk(%u)|%s\n",
+				cpuid, log_ctx.line);
 		else
 			/* TEE kernel */
 			dev_err(g_ctx.mcd, "mtk(%u)|%s\n",
@@ -84,22 +88,22 @@ static inline void dev_print_level(u16 prev_source, u32 cpuid)
 	case LOG_INFO:
 		if (prev_source)
 			/* TEE user-space */
-			dev_notice(g_ctx.mcd, "%03x(%u)|%s\n", prev_source,
-				   cpuid, log_ctx.line);
+			dev_dbg(g_ctx.mcd, "%03x(%u)|%s\n", prev_source,
+				cpuid, log_ctx.line);
 		else
 			/* TEE kernel */
-			dev_notice(g_ctx.mcd, "mtk(%u)|%s\n",
-				   cpuid, log_ctx.line);
+			dev_dbg(g_ctx.mcd, "mtk(%u)|%s\n",
+				cpuid, log_ctx.line);
 		break;
 	default:
 		if (prev_source)
 			/* TEE user-space */
-			dev_info(g_ctx.mcd, "%03x(%u)|%s\n", prev_source,
-				 cpuid, log_ctx.line);
+			dev_dbg(g_ctx.mcd, "%03x(%u)|%s\n", prev_source,
+				cpuid, log_ctx.line);
 		else
 			/* TEE kernel */
-			dev_info(g_ctx.mcd, "mtk(%u)|%s\n",
-				 cpuid, log_ctx.line);
+			dev_dbg(g_ctx.mcd, "mtk(%u)|%s\n",
+				cpuid, log_ctx.line);
 		break;
 	}
 }
